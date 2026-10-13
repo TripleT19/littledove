@@ -7,16 +7,14 @@ use App\Models\Hostel;
 use App\Models\HostelOccupancy;
 use App\Models\HostelPayment;
 use App\Models\Room;
-use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 class HostelManagementController extends Controller
 {
     /* ══════════════════════════════════════════════════════════════════
-       OVERVIEW — hostels + rooms
+       OVERVIEW
        ══════════════════════════════════════════════════════════════════ */
     public function index(Request $request)
     {
@@ -30,7 +28,7 @@ class HostelManagementController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       HOSTELS — CRUD + archive (blocked when occupied)
+       HOSTELS
        ══════════════════════════════════════════════════════════════════ */
     public function storeHostel(Request $request)
     {
@@ -59,10 +57,6 @@ class HostelManagementController extends Controller
         return response()->json($this->serializeHostel($hostel->fresh()->load('rooms')));
     }
 
-    /**
-     * Archive / restore. Archiving is blocked if the hostel has any
-     * active occupant across any of its rooms.
-     */
     public function archiveHostel(Request $request, Hostel $hostel)
     {
         if ($hostel->is_active) {
@@ -106,7 +100,7 @@ class HostelManagementController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       ROOMS — single CRUD
+       ROOMS — single
        ══════════════════════════════════════════════════════════════════ */
     public function storeRoom(Request $request)
     {
@@ -141,9 +135,6 @@ class HostelManagementController extends Controller
         return response()->json($this->serializeRoom($room), 201);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       ROOMS — BULK GENERATION
-       ══════════════════════════════════════════════════════════════════ */
     public function bulkStoreRooms(Request $request)
     {
         $data = $request->validate([
@@ -165,7 +156,6 @@ class HostelManagementController extends Controller
         }
 
         return DB::transaction(function () use ($data, $hostel) {
-
             $created = [];
             $skipped = [];
 
@@ -242,9 +232,6 @@ class HostelManagementController extends Controller
         return response()->json(['message' => 'Room deleted']);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       ROOMS — BULK DELETE
-       ══════════════════════════════════════════════════════════════════ */
     public function bulkDestroyRooms(Request $request)
     {
         $data = $request->validate([
@@ -253,7 +240,6 @@ class HostelManagementController extends Controller
         ]);
 
         return DB::transaction(function () use ($data) {
-
             $deleted = [];
             $blocked = [];
 
@@ -293,7 +279,7 @@ class HostelManagementController extends Controller
        ══════════════════════════════════════════════════════════════════ */
     public function occupants(Request $request)
     {
-        $query = HostelOccupancy::with(['user', 'room.hostel'])
+        $query = HostelOccupancy::with(['user', 'room.hostel', 'payments'])
             ->where('is_active', true)
             ->orderByDesc('created_at');
 
@@ -302,10 +288,14 @@ class HostelManagementController extends Controller
 
         if ($request->filled('search')) {
             $s = $request->string('search')->toString();
-            $query->whereHas('user', function ($q) use ($s) {
-                $q->where('full_name', 'like', "%{$s}%")
-                  ->orWhere('email', 'like', "%{$s}%")
-                  ->orWhere('username', 'like', "%{$s}%");
+            $query->where(function ($q) use ($s) {
+                $q->where('occupant_name', 'like', "%{$s}%")
+                  ->orWhere('occupant_email', 'like', "%{$s}%")
+                  ->orWhereHas('user', function ($qu) use ($s) {
+                      $qu->where('full_name', 'like', "%{$s}%")
+                         ->orWhere('email', 'like', "%{$s}%")
+                         ->orWhere('username', 'like', "%{$s}%");
+                  });
             });
         }
 
@@ -323,11 +313,20 @@ class HostelManagementController extends Controller
     public function storeOccupant(Request $request)
     {
         $data = $request->validate([
-            'user_id'  => ['required', 'exists:users,id'],
-            'room_id'  => ['required', 'exists:rooms,id'],
-            'check_in' => ['required', 'date'],
-            'notes'    => ['nullable', 'string', 'max:500'],
+            'user_id'            => ['nullable', 'exists:users,id'],
+            'occupant_name'      => ['nullable', 'string', 'max:255'],
+            'occupant_email'     => ['nullable', 'email', 'max:255'],
+            'room_id'            => ['required', 'exists:rooms,id'],
+            'check_in'           => ['required', 'date'],
+            'payment_start_date' => ['nullable', 'date'],
+            'notes'              => ['nullable', 'string', 'max:500'],
         ]);
+
+        if (empty($data['user_id']) && empty($data['occupant_name'])) {
+            return response()->json([
+                'error' => 'Provide either a user_id or an occupant_name.',
+            ], 422);
+        }
 
         return DB::transaction(function () use ($data) {
             $room = Room::lockForUpdate()->findOrFail($data['room_id']);
@@ -339,19 +338,24 @@ class HostelManagementController extends Controller
                 ], 422);
             }
 
-            $exists = HostelOccupancy::where('user_id', $data['user_id'])
-                ->where('is_active', true)->exists();
+            if (!empty($data['user_id'])) {
+                $exists = HostelOccupancy::where('user_id', $data['user_id'])
+                    ->where('is_active', true)->exists();
 
-            if ($exists) {
-                return response()->json([
-                    'error' => 'This student already has an active hostel allocation.',
-                ], 422);
+                if ($exists) {
+                    return response()->json([
+                        'error' => 'This student already has an active hostel allocation.',
+                    ], 422);
+                }
             }
 
             $occupancy = HostelOccupancy::create([
-                'user_id'                  => $data['user_id'],
+                'user_id'                  => $data['user_id'] ?? null,
+                'occupant_name'            => $data['occupant_name'] ?? null,
+                'occupant_email'           => $data['occupant_email'] ?? null,
                 'room_id'                  => $room->id,
                 'check_in'                 => $data['check_in'],
+                'payment_start_date'       => $data['payment_start_date'] ?? $data['check_in'],
                 'amount_per_bed_per_month' => $room->amount_per_bed_per_month,
                 'is_active'                => true,
                 'notes'                    => $data['notes'] ?? null,
@@ -362,22 +366,24 @@ class HostelManagementController extends Controller
             $room->save();
 
             return response()->json(
-                $this->serializeOccupant($occupancy->load(['user', 'room.hostel'])),
+                $this->serializeOccupant($occupancy->load(['user', 'room.hostel', 'payments'])),
                 201
             );
         });
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       OCCUPANTS — BULK ADD (manually-typed names)
+       OCCUPANTS — BULK ADD (no user accounts)
        ══════════════════════════════════════════════════════════════════ */
     public function storeOccupantsBulk(Request $request)
     {
         $data = $request->validate([
             'hostel_id'          => ['required', 'exists:hostels,id'],
             'check_in'           => ['required', 'date'],
+            'payment_start_date' => ['nullable', 'date'],
             'students'           => ['required', 'array', 'min:1', 'max:100'],
             'students.*.name'    => ['required', 'string', 'max:255'],
+            'students.*.email'   => ['nullable', 'email', 'max:255'],
             'students.*.room_id' => ['required', 'exists:rooms,id'],
             'students.*.notes'   => ['nullable', 'string', 'max:500'],
         ]);
@@ -402,7 +408,9 @@ class HostelManagementController extends Controller
             ], 422);
         }
 
-        return DB::transaction(function () use ($data) {
+        $paymentStart = $data['payment_start_date'] ?? $data['check_in'];
+
+        return DB::transaction(function () use ($data, $paymentStart) {
             $created = [];
             $failed  = [];
 
@@ -429,12 +437,13 @@ class HostelManagementController extends Controller
                     continue;
                 }
 
-                $user = $this->createManualStudent($name);
-
                 $occupancy = HostelOccupancy::create([
-                    'user_id'                  => $user->id,
+                    'user_id'                  => null,
+                    'occupant_name'            => $name,
+                    'occupant_email'           => $entry['email'] ?? null,
                     'room_id'                  => $room->id,
                     'check_in'                 => $data['check_in'],
+                    'payment_start_date'       => $paymentStart,
                     'amount_per_bed_per_month' => $room->amount_per_bed_per_month,
                     'is_active'                => true,
                     'notes'                    => $entry['notes'] ?? null,
@@ -445,7 +454,7 @@ class HostelManagementController extends Controller
                 $room->save();
 
                 $created[] = $this->serializeOccupant(
-                    $occupancy->load(['user', 'room.hostel'])
+                    $occupancy->load(['user', 'room.hostel', 'payments'])
                 );
             }
 
@@ -460,24 +469,41 @@ class HostelManagementController extends Controller
         });
     }
 
-    /**
-     * Create a lightweight User record for a manually-typed student.
-     */
-    private function createManualStudent(string $name): User
+    /* ══════════════════════════════════════════════════════════════════
+       BULK SET PAYMENT START DATE
+       ══════════════════════════════════════════════════════════════════ */
+    public function bulkSetPaymentStart(Request $request)
     {
-        $base = Str::slug($name, '.') ?: 'student';
+        $data = $request->validate([
+            'payment_start_date' => ['required', 'date'],
+            'hostel_id'          => ['nullable', 'exists:hostels,id'],
+            'occupant_ids'       => ['nullable', 'array'],
+            'occupant_ids.*'     => ['integer', 'exists:hostel_occupancies,id'],
+        ]);
 
-        do {
-            $suffix   = strtolower(Str::random(6));
-            $username = $base . '.' . $suffix;
-        } while (User::where('username', $username)->exists());
+        $user = $request->user();
+        if (!in_array($user->role, ['admin', 'coo', 'manager'])) {
+            return response()->json(['error' => 'Not authorized.'], 403);
+        }
 
-        return User::create([
-            'full_name' => $name,
-            'username'  => $username,
-            'email'     => $username . '@hostel.local',
-            'password'  => bcrypt(Str::random(24)),
-            'role'      => 'customer',
+        $query = HostelOccupancy::where('is_active', true);
+
+        if (!empty($data['hostel_id'])) {
+            $query->whereHas('room', fn ($q) => $q->where('hostel_id', $data['hostel_id']));
+        }
+
+        if (!empty($data['occupant_ids'])) {
+            $query->whereIn('id', $data['occupant_ids']);
+        }
+
+        $updated = $query->update([
+            'payment_start_date' => $data['payment_start_date'],
+        ]);
+
+        return response()->json([
+            'message'            => "Updated {$updated} occupant(s).",
+            'updated'            => (int) $updated,
+            'payment_start_date' => $data['payment_start_date'],
         ]);
     }
 
@@ -507,21 +533,15 @@ class HostelManagementController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       PAYMENTS — with automatic overpayment distribution
+       PAYMENTS — with smart month walking
        ─────────────────────────────────────────────────────────────────
-       When a payment exceeds the current month's remaining balance,
-       the surplus is applied to the following months automatically,
-       one monthly rate at a time, until the full amount is dispersed.
+       The payment is applied starting from the EARLIEST UNPAID month
+       (relative to the occupancy's payment_start_date), NOT from the
+       month the admin happened to pick. This prevents the "prepaid +
+       balance at the same time" situation.
 
-       Example — rate = 50,000, current month already 0 paid:
-         Record 180,000 →
-           current month  : 50,000
-           next month     : 50,000
-           month after    : 50,000
-           month after    : 30,000   (remaining)
-
-       Each month gets its own HostelPayment row, so the monthly
-       breakdown and payment history reflect the split honestly.
+       The `period_month` input acts as a hint — the payment never goes
+       LATER than this month, but can go earlier if there's unpaid debt.
        ══════════════════════════════════════════════════════════════════ */
     public function storePayment(Request $request, HostelOccupancy $occupancy)
     {
@@ -534,13 +554,11 @@ class HostelManagementController extends Controller
             'notes'          => ['nullable', 'string', 'max:500'],
         ]);
 
-        $startingMonth = Carbon::parse($data['period_month'])->startOfMonth();
-        $rate          = (float) $occupancy->amount_per_bed_per_month;
-        $totalAmount   = round((float) $data['amount'], 2);
-        $userId        = $request->user()->id;
+        $chosenMonth = Carbon::parse($data['period_month'])->startOfMonth();
+        $rate        = (float) $occupancy->amount_per_bed_per_month;
+        $totalAmount = round((float) $data['amount'], 2);
+        $userId      = $request->user()->id;
 
-        /* Sanity cap — refuse absurd amounts up-front instead of silently
-           dropping leftovers when the walk loop hits its guard. */
         if ($rate > 0) {
             $monthsNeeded = (int) ceil($totalAmount / $rate);
             if ($monthsNeeded > 240) {
@@ -550,15 +568,13 @@ class HostelManagementController extends Controller
             }
         }
 
-        return DB::transaction(function () use ($occupancy, $data, $startingMonth, $rate, $totalAmount, $userId) {
+        return DB::transaction(function () use ($occupancy, $data, $chosenMonth, $rate, $totalAmount, $userId) {
 
-            /* If the occupancy has no monthly rate, just record the whole
-               amount against the chosen month — nothing to distribute. */
             if ($rate <= 0) {
                 HostelPayment::create([
                     'occupancy_id'   => $occupancy->id,
                     'amount'         => $totalAmount,
-                    'period_month'   => $startingMonth->toDateString(),
+                    'period_month'   => $chosenMonth->toDateString(),
                     'payment_date'   => $data['payment_date'],
                     'payment_method' => $data['payment_method'],
                     'reference'      => $data['reference'] ?? null,
@@ -574,23 +590,30 @@ class HostelManagementController extends Controller
                 );
             }
 
+            /* ── Find earliest unpaid month ───────────────────────── */
+            $earliestUnpaid = $this->earliestUnpaidMonth($occupancy, $rate);
+
+            /* Starting point: whichever is earlier — the earliest
+               unpaid month or the admin-chosen month. */
+            $startMonth = $chosenMonth->copy();
+            if ($earliestUnpaid && $earliestUnpaid->lessThan($startMonth)) {
+                $startMonth = $earliestUnpaid->copy();
+            }
+
             $remaining = $totalAmount;
-            $cursor    = $startingMonth->copy();
+            $cursor    = $startMonth->copy();
             $guard     = 0;
 
             while ($remaining > 0.009 && $guard < 240) {
                 $guard++;
-
                 $monthKey = $cursor->format('Y-m-d');
 
-                /* How much has already been paid for this specific month? */
                 $alreadyPaid = (float) $occupancy->payments()
                     ->where('period_month', $monthKey)
                     ->sum('amount');
 
                 $monthBalance = max(0, $rate - $alreadyPaid);
 
-                /* Month already settled — overflow keeps moving forward. */
                 if ($monthBalance <= 0.009) {
                     $cursor->addMonth();
                     continue;
@@ -622,13 +645,6 @@ class HostelManagementController extends Controller
         });
     }
 
-    /**
-     * Delete a single payment.
-     *
-     * The `occupancy_id` guard uses an int cast because depending on the
-     * DB driver the FK can come back as a string and break the strict
-     * `!==` comparison even when the values are identical.
-     */
     public function deletePayment(HostelOccupancy $occupancy, HostelPayment $payment)
     {
         if ((int) $payment->occupancy_id !== (int) $occupancy->id) {
@@ -642,6 +658,38 @@ class HostelManagementController extends Controller
                 $occupancy->fresh()->load(['user', 'room.hostel', 'payments.recorder'])
             )
         );
+    }
+
+    /* ══════════════════════════════════════════════════════════════════
+       HELPERS
+       ══════════════════════════════════════════════════════════════════ */
+
+    /**
+     * Return the first month from `payment_start_date` up to the current
+     * month that doesn't have a full monthly payment.
+     */
+    private function earliestUnpaidMonth(HostelOccupancy $occupancy, float $rate): ?Carbon
+    {
+        $start = $occupancy->effective_payment_start;
+        if (!$start) return null;
+
+        $now = Carbon::now()->startOfMonth();
+        if ($start->greaterThan($now)) return null;
+
+        $cursor = $start->copy();
+        while ($cursor->lessThanOrEqualTo($now)) {
+            $monthKey = $cursor->format('Y-m-d');
+
+            $paid = (float) $occupancy->payments()
+                ->where('period_month', $monthKey)
+                ->sum('amount');
+
+            if ($paid < $rate - 0.009) {
+                return $cursor->copy();
+            }
+            $cursor->addMonth();
+        }
+        return null;
     }
 
     /* ══════════════════════════════════════════════════════════════════
@@ -683,22 +731,71 @@ class HostelManagementController extends Controller
         ];
     }
 
+    /**
+     * The key serializer.
+     *
+     * Money math, using ONLY robust Carbon comparisons:
+     *
+     *   paid_this_month      → what was paid against the current month
+     *   prepaid_total        → raw future-month payments (before offset)
+     *   prepaid_applied      → portion of prepaid used to cover current unpaid
+     *   prepaid_remaining    → what's truly left for future months
+     *   balance_this_month   → remaining current-month balance after
+     *                          applying paid_this_month + prepaid_applied
+     *   earliest_unpaid_month→ the oldest month still not fully paid
+     */
     private function serializeOccupant(HostelOccupancy $o): array
     {
         $currentMonth = now()->startOfMonth()->toDateString();
+        $charge       = (float) $o->amount_per_bed_per_month;
 
-        $paidThisMonth   = (float) $o->payments()->where('period_month', $currentMonth)->sum('amount');
-        $prepaidTotal    = (float) $o->payments()->where('period_month', '>', $currentMonth)->sum('amount');
-        $prepaidMonths   = (int)   $o->payments()->where('period_month', '>', $currentMonth)
-                                                ->distinct()->count('period_month');
-        $paidMonthsCount = (int)   $o->payments()->distinct()->count('period_month');
-        $charge          = (float) $o->amount_per_bed_per_month;
+        $paymentStart = $o->effective_payment_start;
+        $billable     = $paymentStart && $paymentStart->lessThanOrEqualTo(now()->startOfMonth());
+
+        /* Robust month comparisons — never rely on string equality of a
+           Carbon-cast attribute. Normalize every month to start-of-month
+           before comparing. */
+        $paidThisMonth = (float) $o->payments
+            ->filter(fn ($p) =>
+                Carbon::parse($p->period_month)->startOfMonth()->toDateString() === $currentMonth
+            )
+            ->sum('amount');
+
+        $prepaidTotal = (float) $o->payments
+            ->filter(fn ($p) =>
+                Carbon::parse($p->period_month)->startOfMonth()->toDateString() > $currentMonth
+            )
+            ->sum('amount');
+
+        $prepaidMonths = $o->payments
+            ->filter(fn ($p) =>
+                Carbon::parse($p->period_month)->startOfMonth()->toDateString() > $currentMonth
+            )
+            ->map(fn ($p) => Carbon::parse($p->period_month)->startOfMonth()->toDateString())
+            ->unique()
+            ->count();
+
+        $paidMonthsCount = $o->payments
+            ->map(fn ($p) => Carbon::parse($p->period_month)->startOfMonth()->toDateString())
+            ->unique()
+            ->count();
+
+        /* Apply prepaid against the current month's unpaid balance so
+           the student is never shown as both owing AND prepaid. */
+        $unpaidCurrent      = $billable ? max(0, $charge - $paidThisMonth) : 0;
+        $appliedFromPrepaid = min($prepaidTotal, $unpaidCurrent);
+        $balanceThisMonth   = max(0, $unpaidCurrent - $appliedFromPrepaid);
+        $prepaidRemaining   = $prepaidTotal - $appliedFromPrepaid;
+
+        /* Earliest unpaid month — used by the frontend to default the
+           payment modal to the right month. */
+        $earliestUnpaid = $this->earliestUnpaidMonth($o, $charge);
 
         return [
             'id'                       => $o->id,
             'user_id'                  => $o->user_id,
-            'user_name'                => $o->user?->full_name,
-            'user_email'               => $o->user?->email,
+            'user_name'                => $o->occupant_name ?? $o->user?->full_name,
+            'user_email'               => $o->occupant_email ?? $o->user?->email,
             'user_username'            => $o->user?->username,
             'room_id'                  => $o->room_id,
             'room_number'              => $o->room?->room_number,
@@ -706,14 +803,20 @@ class HostelManagementController extends Controller
             'hostel_name'              => $o->room?->hostel?->name,
             'check_in'                 => $o->check_in?->toDateString(),
             'check_out'                => $o->check_out?->toDateString(),
+            'payment_start_date'       => $o->payment_start_date?->toDateString(),
+            'payment_start_month'      => $paymentStart?->toDateString(),
+            'earliest_unpaid_month'    => $earliestUnpaid?->toDateString(),
+            'is_billable'              => (bool) $billable,
             'is_active'                => (bool) $o->is_active,
             'amount_per_bed_per_month' => $charge,
             'current_month'            => $currentMonth,
             'paid_this_month'          => $paidThisMonth,
-            'balance_this_month'       => max(0, $charge - $paidThisMonth),
-            'total_paid'               => $o->total_paid,
             'prepaid_total'            => $prepaidTotal,
+            'prepaid_applied'          => $appliedFromPrepaid,
+            'prepaid_remaining'        => $prepaidRemaining,
             'prepaid_months_count'     => $prepaidMonths,
+            'balance_this_month'       => $balanceThisMonth,
+            'total_paid'               => (float) $o->payments->sum('amount'),
             'paid_months_count'        => $paidMonthsCount,
         ];
     }

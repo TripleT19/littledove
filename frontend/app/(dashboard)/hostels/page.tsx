@@ -12,13 +12,11 @@ import {
   Loader2, RefreshCw, Search, Plus, Trash2, Home, Bed, Users,
   MoreVertical, Filter, X, HelpCircle, Wallet,
   DollarSign, Building2, Calendar,
-  CreditCard, Eye, LogOut, Mail, AtSign, AlertTriangle,
+  CreditCard, Eye, LogOut, AtSign, AlertTriangle,
   Pencil, Archive, ArchiveRestore, DoorOpen, Sparkles, Layers,
+  TrendingUp, Clock, CircleDollarSign, PiggyBank, CalendarClock,
 } from 'lucide-react';
 
-/* ══════════════════════════════════════════════════════════════════════
-   TYPES
-   ══════════════════════════════════════════════════════════════════════ */
 interface HostelRoom {
   id: number;
   hostel_id: number;
@@ -47,9 +45,8 @@ interface Hostel {
 
 interface Occupant {
   id: number;
-  user_id: number;
+  user_id: number | null;
   user_name: string;
-  user_email: string | null;
   user_username: string | null;
   room_id: number;
   room_number: string;
@@ -57,14 +54,23 @@ interface Occupant {
   hostel_name: string;
   check_in: string;
   check_out: string | null;
+  payment_start_date: string | null;
+  payment_start_month: string | null;
+  earliest_unpaid_month: string | null;
+  is_billable: boolean;
   is_active: boolean;
   amount_per_bed_per_month: number;
   current_month: string;
   paid_this_month: number;
+  /** Raw sum of future-month payments */
+  prepaid_total: number;
+  /** Portion of prepaid already offset against the current month's unpaid balance */
+  prepaid_applied: number;
+  /** Money truly available for future months (after offsetting current) */
+  prepaid_remaining: number;
+  prepaid_months_count: number;
   balance_this_month: number;
   total_paid: number;
-  prepaid_total: number;
-  prepaid_months_count: number;
   paid_months_count: number;
 }
 
@@ -100,6 +106,15 @@ interface ConfirmAction {
   onConfirm: () => Promise<void> | void;
 }
 
+interface HostelFinancials {
+  expected: number;
+  received: number;
+  outstanding: number;
+  prepaid: number;
+  prepaidMonths: number;
+  occupantCount: number;
+}
+
 type Tab = 'occupants' | 'hostels' | 'rooms';
 
 interface DraftStudent {
@@ -112,9 +127,6 @@ const PAYMENT_LABELS: Record<string, string> = {
   cash: 'Cash', mobile_money: 'Mobile Money', bank: 'Bank Transfer', voucher: 'Voucher',
 };
 
-/* ══════════════════════════════════════════════════════════════════════
-   HELPERS
-   ══════════════════════════════════════════════════════════════════════ */
 const monthLabel = (iso: string) => {
   try { return new Date(iso).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }); }
   catch { return iso; }
@@ -128,9 +140,11 @@ const isFutureMonth = (iso: string) => {
   } catch { return false; }
 };
 
-/* ══════════════════════════════════════════════════════════════════════
-   PAGE
-   ══════════════════════════════════════════════════════════════════════ */
+const currentMonthStart = (): string => {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+};
+
 export default function HostelsPage() {
   const [me, setMe] = useState<User | null>(null);
   const [tab, setTab] = useState<Tab>('occupants');
@@ -142,26 +156,28 @@ export default function HostelsPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  /* Filters */
   const [search, setSearch] = useState('');
   const [hostelFilter, setHostelFilter] = useState<number | 'all'>('all');
   const [balanceOnly, setBalanceOnly] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
 
-  /* Room selection for bulk delete */
   const [selectedRoomIds, setSelectedRoomIds] = useState<Set<number>>(new Set());
 
-  /* Modals */
   const [editingHostel, setEditingHostel] = useState<any | null>(null);
   const [editingRoom, setEditingRoom] = useState<any | null>(null);
   const [bulkGenerating, setBulkGenerating] = useState<any | null>(null);
 
-  /* Bulk add occupants */
   const [creatingOccupants, setCreatingOccupants] = useState<{
     hostel_id: number | '';
     check_in: string;
+    payment_start_date: string;
     students: DraftStudent[];
+  } | null>(null);
+
+  const [settingPaymentStart, setSettingPaymentStart] = useState<{
+    hostel_id: number | 'all';
+    payment_start_date: string;
   } | null>(null);
 
   const [paying, setPaying] = useState<Occupant | null>(null);
@@ -169,9 +185,8 @@ export default function HostelsPage() {
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  /* ══════════════════════════════════════════════════════════════════
-     BOOTSTRAP
-     ══════════════════════════════════════════════════════════════════ */
+  const canManagePaymentStart = !!(me && ['admin', 'coo', 'manager'].includes(me.role));
+
   useEffect(() => {
     const cached = getUser();
     if (cached) setMe(cached);
@@ -207,13 +222,36 @@ export default function HostelsPage() {
   const money = fmtMoney;
   const num = fmtNum;
 
-  /* ══════════════════════════════════════════════════════════════════
-     DERIVED DATA
-     ══════════════════════════════════════════════════════════════════ */
   const allRooms = useMemo(
     () => hostels.flatMap((h) => h.rooms.map((r) => ({ ...r, hostel_name: h.name }))),
     [hostels]
   );
+
+  const hostelFinancials = useMemo(() => {
+    const map: Record<number, HostelFinancials> = {};
+
+    hostels.forEach((h) => {
+      map[h.id] = {
+        expected: 0, received: 0, outstanding: 0, prepaid: 0, prepaidMonths: 0, occupantCount: 0,
+      };
+    });
+
+    occupants.forEach((o) => {
+      const bucket = map[o.hostel_id];
+      if (!bucket) return;
+      if (o.is_billable !== false) {
+        bucket.expected    += Number(o.amount_per_bed_per_month ?? 0);
+        bucket.received    += Number(o.paid_this_month ?? 0);
+        bucket.outstanding += Number(o.balance_this_month ?? 0);
+      }
+      /* Only the truly-remaining prepaid counts. */
+      bucket.prepaid       += Number(o.prepaid_remaining ?? 0);
+      bucket.prepaidMonths += Number(o.prepaid_months_count ?? 0);
+      bucket.occupantCount += 1;
+    });
+
+    return map;
+  }, [hostels, occupants]);
 
   const filteredOccupants = useMemo(() => {
     let result = [...occupants];
@@ -224,7 +262,6 @@ export default function HostelsPage() {
       result = result.filter(
         (o) =>
           o.user_name.toLowerCase().includes(q) ||
-          (o.user_email || '').toLowerCase().includes(q) ||
           (o.user_username || '').toLowerCase().includes(q) ||
           o.room_number.toLowerCase().includes(q) ||
           o.hostel_name.toLowerCase().includes(q)
@@ -250,9 +287,19 @@ export default function HostelsPage() {
   const stats = useMemo(() => {
     const totalBeds = hostels.reduce((s, h) => s + Number(h.total_beds), 0);
     const occupiedBeds = hostels.reduce((s, h) => s + Number(h.occupied_beds), 0);
-    const totalExpected = occupants.reduce((s, o) => s + Number(o.amount_per_bed_per_month), 0);
-    const totalPaid = occupants.reduce((s, o) => s + Number(o.paid_this_month), 0);
-    const totalBalance = occupants.reduce((s, o) => s + Number(o.balance_this_month), 0);
+
+    const billable = occupants.filter((o) => o.is_billable !== false);
+
+    const totalExpected  = billable.reduce((s, o) => s + Number(o.amount_per_bed_per_month), 0);
+    const totalPaid      = billable.reduce((s, o) => s + Number(o.paid_this_month), 0);
+    const totalBalance   = billable.reduce((s, o) => s + Number(o.balance_this_month), 0);
+    /* Truly-remaining prepaid — no double counting. */
+    const totalPrepaid   = occupants.reduce((s, o) => s + Number(o.prepaid_remaining ?? 0), 0);
+    const totalPrepaidMonths = occupants.reduce((s, o) => s + Number(o.prepaid_months_count ?? 0), 0);
+    const collectionPct  = totalExpected > 0
+      ? Math.min(100, Math.round((totalPaid / totalExpected) * 100))
+      : 0;
+
     return {
       hostels: hostels.filter((h) => h.is_active).length,
       totalBeds,
@@ -261,14 +308,15 @@ export default function HostelsPage() {
       totalExpected,
       totalPaid,
       totalBalance,
+      totalPrepaid,
+      totalPrepaidMonths,
+      collectionPct,
+      occupantCount: occupants.length,
     };
   }, [hostels, occupants]);
 
   const activeHostels = useMemo(() => hostels.filter((h) => h.is_active), [hostels]);
 
-  /* ══════════════════════════════════════════════════════════════════
-     ROOM SELECTION
-     ══════════════════════════════════════════════════════════════════ */
   const toggleRoomSelection = (id: number) => {
     setSelectedRoomIds((prev) => {
       const next = new Set(prev);
@@ -280,56 +328,47 @@ export default function HostelsPage() {
   const toggleSelectAll = () => {
     const deletable = filteredRooms.filter((r) => r.active_occupants === 0).map((r) => r.id);
     const allSelected = deletable.every((id) => selectedRoomIds.has(id));
-    if (allSelected) {
-      setSelectedRoomIds(new Set());
-    } else {
-      setSelectedRoomIds(new Set(deletable));
-    }
+    if (allSelected) setSelectedRoomIds(new Set());
+    else setSelectedRoomIds(new Set(deletable));
   };
 
   const clearSelection = () => setSelectedRoomIds(new Set());
   const selectedCount = selectedRoomIds.size;
 
-  /* ══════════════════════════════════════════════════════════════════
-     CONFIRM
-     ══════════════════════════════════════════════════════════════════ */
+  const toggleSelectedIfAllowed = (room: HostelRoom) => {
+    if (room.active_occupants > 0) {
+      toast.error(`Room ${room.room_number} has ${room.active_occupants} occupant(s) — cannot be selected for deletion.`);
+      return;
+    }
+    toggleRoomSelection(room.id);
+  };
+
   const runConfirm = async () => {
     if (!confirm) return;
     setConfirmBusy(true);
     try { await confirm.onConfirm(); setConfirm(null); } finally { setConfirmBusy(false); }
   };
 
-  /* ══════════════════════════════════════════════════════════════════
-     HOSTEL ACTIONS
-     ══════════════════════════════════════════════════════════════════ */
+  /* ── Hostel actions ─────────────────────────────────────────── */
   const openNewHostel = () => {
     setEditingHostel({
-      id: null,
-      name: '',
-      gender: 'male',
+      id: null, name: '', gender: 'male',
       outlet_id: outlets.find((o) => o.type === 'hostel')?.id ?? outlets[0]?.id ?? '',
     });
   };
 
   const openEditHostel = (hostel: Hostel) => {
-    setEditingHostel({
-      id: hostel.id,
-      name: hostel.name,
-      gender: hostel.gender,
-      outlet_id: hostel.outlet_id,
-    });
+    setEditingHostel({ id: hostel.id, name: hostel.name, gender: hostel.gender, outlet_id: hostel.outlet_id });
   };
 
   const saveHostel = async () => {
     if (!editingHostel) return;
     if (!editingHostel.name?.trim()) return toast.error('Hostel name is required');
     if (!editingHostel.outlet_id) return toast.error('Outlet is required');
-
     setSaving(true);
     try {
       const payload = {
-        name: editingHostel.name.trim(),
-        gender: editingHostel.gender,
+        name: editingHostel.name.trim(), gender: editingHostel.gender,
         outlet_id: Number(editingHostel.outlet_id),
       };
       if (editingHostel.id) {
@@ -341,16 +380,15 @@ export default function HostelsPage() {
       }
       setEditingHostel(null);
       await load();
-    } catch (e) {
-      toast.error(getErr(e, 'Failed to save hostel'));
-    } finally { setSaving(false); }
+    } catch (e) { toast.error(getErr(e, 'Failed to save hostel')); }
+    finally { setSaving(false); }
   };
 
   const requestArchiveHostel = (hostel: Hostel) =>
     setConfirm({
       title: hostel.is_active ? `Archive ${hostel.name}?` : `Restore ${hostel.name}?`,
       message: hostel.is_active
-        ? 'The hostel will be hidden from active lists. Rooms and occupants stay intact. Hostels with active occupants cannot be archived.'
+        ? 'The hostel will be hidden from active lists. Rooms and occupants stay intact.'
         : 'The hostel will be visible again.',
       confirmLabel: hostel.is_active ? 'Archive' : 'Restore',
       variant: hostel.is_active ? 'warning' : 'success',
@@ -366,7 +404,7 @@ export default function HostelsPage() {
   const requestDeleteHostel = (hostel: Hostel) =>
     setConfirm({
       title: `Delete ${hostel.name}?`,
-      message: `This will permanently remove the hostel, its ${hostel.total_rooms} room(s), and any booking history. Hostels with active occupants cannot be deleted.`,
+      message: `This permanently removes the hostel, its ${hostel.total_rooms} room(s), and any booking history.`,
       confirmLabel: 'Delete permanently',
       variant: 'danger',
       onConfirm: async () => {
@@ -378,27 +416,18 @@ export default function HostelsPage() {
       },
     });
 
-  /* ══════════════════════════════════════════════════════════════════
-     ROOM ACTIONS
-     ══════════════════════════════════════════════════════════════════ */
+  /* ── Room actions ───────────────────────────────────────────── */
   const openNewRoom = (hostelId?: number) => {
     setEditingRoom({
-      id: null,
-      hostel_id: hostelId ?? activeHostels[0]?.id ?? '',
-      room_number: '',
-      room_type: 'double',
-      capacity: 2,
-      amount_per_bed_per_month: 150000,
+      id: null, hostel_id: hostelId ?? activeHostels[0]?.id ?? '',
+      room_number: '', room_type: 'double', capacity: 2, amount_per_bed_per_month: 150000,
     });
   };
 
   const openEditRoom = (room: HostelRoom) => {
     setEditingRoom({
-      id: room.id,
-      hostel_id: room.hostel_id,
-      room_number: room.room_number,
-      room_type: room.room_type,
-      capacity: room.capacity,
+      id: room.id, hostel_id: room.hostel_id, room_number: room.room_number,
+      room_type: room.room_type, capacity: room.capacity,
       amount_per_bed_per_month: room.amount_per_bed_per_month,
     });
   };
@@ -408,7 +437,6 @@ export default function HostelsPage() {
     if (!editingRoom.hostel_id) return toast.error('Hostel is required');
     if (!editingRoom.room_number?.trim()) return toast.error('Room number is required');
     if (!editingRoom.capacity || editingRoom.capacity < 1) return toast.error('Capacity must be at least 1');
-
     setSaving(true);
     try {
       const payload = {
@@ -427,9 +455,8 @@ export default function HostelsPage() {
       }
       setEditingRoom(null);
       await load();
-    } catch (e) {
-      toast.error(getErr(e, 'Failed to save room'));
-    } finally { setSaving(false); }
+    } catch (e) { toast.error(getErr(e, 'Failed to save room')); }
+    finally { setSaving(false); }
   };
 
   const requestDeleteRoom = (room: HostelRoom) =>
@@ -447,18 +474,11 @@ export default function HostelsPage() {
       },
     });
 
-  /* ══════════════════════════════════════════════════════════════════
-     BULK ROOM GENERATION
-     ══════════════════════════════════════════════════════════════════ */
+  /* ── Bulk room actions ──────────────────────────────────────── */
   const openBulkGenerate = () => {
     setBulkGenerating({
-      hostel_id: activeHostels[0]?.id ?? '',
-      prefix: 'LD',
-      start_number: 1,
-      count: 10,
-      room_type: 'double',
-      capacity: 2,
-      amount_per_bed_per_month: 150000,
+      hostel_id: activeHostels[0]?.id ?? '', prefix: 'LD', start_number: 1, count: 10,
+      room_type: 'double', capacity: 2, amount_per_bed_per_month: 150000,
     });
   };
 
@@ -478,7 +498,6 @@ export default function HostelsPage() {
     if (!bulkGenerating.hostel_id) return toast.error('Hostel is required');
     if (!bulkGenerating.prefix?.trim()) return toast.error('Prefix is required');
     if (!bulkGenerating.count || bulkGenerating.count < 1) return toast.error('Count must be at least 1');
-
     setSaving(true);
     try {
       const { data } = await api.post('/hostel-management/rooms/bulk-store', {
@@ -494,23 +513,18 @@ export default function HostelsPage() {
       setBulkGenerating(null);
       await load();
       setTab('rooms');
-    } catch (e) {
-      toast.error(getErr(e, 'Failed to generate rooms'));
-    } finally { setSaving(false); }
+    } catch (e) { toast.error(getErr(e, 'Failed to generate rooms')); }
+    finally { setSaving(false); }
   };
 
-  /* ══════════════════════════════════════════════════════════════════
-     BULK ROOM DELETE
-     ══════════════════════════════════════════════════════════════════ */
   const requestBulkDelete = () => {
     if (!selectedCount) return;
     const blocked = allRooms.filter((r) => selectedRoomIds.has(r.id) && r.active_occupants > 0);
-
     setConfirm({
       title: `Delete ${selectedCount} room(s)?`,
       message: blocked.length
-        ? `${blocked.length} of these rooms have active occupants and will be skipped: ${blocked.map((r) => r.room_number).join(', ')}. The rest will be permanently deleted.`
-        : 'These rooms will be permanently deleted. This cannot be undone.',
+        ? `${blocked.length} room(s) have active occupants and will be skipped: ${blocked.map((r) => r.room_number).join(', ')}.`
+        : 'These rooms will be permanently deleted.',
       confirmLabel: 'Delete',
       variant: 'danger',
       onConfirm: async () => {
@@ -518,15 +532,8 @@ export default function HostelsPage() {
           const { data } = await api.post('/hostel-management/rooms/bulk-destroy', {
             room_ids: [...selectedRoomIds],
           });
-
-          if (data.blocked?.length) {
-            toast.warning(
-              `${data.deleted.length} deleted · ${data.blocked.length} skipped (occupied)`
-            );
-          } else {
-            toast.success(`${data.deleted.length} room(s) deleted`);
-          }
-
+          if (data.blocked?.length) toast.warning(`${data.deleted.length} deleted · ${data.blocked.length} skipped`);
+          else toast.success(`${data.deleted.length} room(s) deleted`);
           clearSelection();
           await load();
         } catch (e) { toast.error(getErr(e)); }
@@ -534,9 +541,7 @@ export default function HostelsPage() {
     });
   };
 
-  /* ══════════════════════════════════════════════════════════════════
-     OCCUPANT ACTIONS — bulk add
-     ══════════════════════════════════════════════════════════════════ */
+  /* ── Occupants — bulk add ───────────────────────────────────── */
   const availableRoomsForHostel = (hostelId: number | string) => {
     if (hostelId === '' || hostelId === null || hostelId === undefined) return [];
     const h = hostels.find((x) => x.id === Number(hostelId));
@@ -546,9 +551,11 @@ export default function HostelsPage() {
 
   const openNewOccupants = () => {
     const first = activeHostels[0];
+    const today = new Date().toISOString().slice(0, 10);
     setCreatingOccupants({
       hostel_id: first?.id ?? '',
-      check_in: new Date().toISOString().slice(0, 10),
+      check_in: today,
+      payment_start_date: currentMonthStart(),
       students: [{ name: '', room_id: '', notes: '' }],
     });
   };
@@ -588,6 +595,8 @@ export default function HostelsPage() {
       const { data } = await api.post('/hostel-management/occupants/bulk-store', {
         hostel_id: Number(creatingOccupants.hostel_id),
         check_in: creatingOccupants.check_in,
+        payment_start_date:
+          creatingOccupants.payment_start_date || creatingOccupants.check_in,
         students: cleaned.map((s) => ({
           name: s.name,
           room_id: Number(s.room_id),
@@ -598,30 +607,65 @@ export default function HostelsPage() {
       toast.success(data.message || 'Students added');
       if (data.failed?.length) {
         toast.warning(
-          `${data.failed.length} skipped: ${data.failed
-            .map((f: any) => `${f.name} (${f.reason})`)
-            .join(' · ')}`
+          `${data.failed.length} skipped: ${data.failed.map((f: any) => `${f.name} (${f.reason})`).join(' · ')}`
         );
       }
 
       setCreatingOccupants(null);
       await load();
       setTab('occupants');
-    } catch (e) {
-      toast.error(getErr(e, 'Failed to add students'));
-    } finally {
-      setSaving(false);
-    }
+    } catch (e) { toast.error(getErr(e, 'Failed to add students')); }
+    finally { setSaving(false); }
   };
 
-  /* ══════════════════════════════════════════════════════════════════
-     OCCUPANT ACTIONS — payments / detail / checkout
-     ══════════════════════════════════════════════════════════════════ */
+  /* ── Bulk set payment start ─────────────────────────────────── */
+  const openBulkSetPaymentStart = () => {
+    setSettingPaymentStart({
+      hostel_id: hostelFilter !== 'all' ? hostelFilter : 'all',
+      payment_start_date: currentMonthStart(),
+    });
+  };
+
+  const previewAffectedCount = useMemo(() => {
+    if (!settingPaymentStart) return 0;
+    if (settingPaymentStart.hostel_id === 'all') return occupants.length;
+    return occupants.filter((o) => o.hostel_id === settingPaymentStart.hostel_id).length;
+  }, [settingPaymentStart, occupants]);
+
+  const submitPaymentStart = async () => {
+    if (!settingPaymentStart) return;
+    if (!settingPaymentStart.payment_start_date) return toast.error('Pick a date');
+    if (previewAffectedCount === 0) return toast.error('No active occupants match the selection.');
+
+    setSaving(true);
+    try {
+      const payload: any = { payment_start_date: settingPaymentStart.payment_start_date };
+      if (settingPaymentStart.hostel_id !== 'all') {
+        payload.hostel_id = Number(settingPaymentStart.hostel_id);
+      }
+      const { data } = await api.post('/hostel-management/occupants/bulk-payment-start', payload);
+      toast.success(data.message || 'Payment start date updated');
+      setSettingPaymentStart(null);
+      await load();
+    } catch (e) { toast.error(getErr(e, 'Failed to update payment start')); }
+    finally { setSaving(false); }
+  };
+
+  /* ── Payments / detail / checkout ───────────────────────────── */
   const openPayment = (occupant: Occupant) => {
+    /* Prefer the earliest unpaid month — falls back to billing start,
+       then to current month. */
+    const defaultPeriod =
+      occupant.earliest_unpaid_month
+      ?? (occupant.is_billable === false ? occupant.payment_start_month : null)
+      ?? currentMonthStart();
+
     setPaying({
       ...occupant,
-      _amount: Number(occupant.balance_this_month) || Number(occupant.amount_per_bed_per_month),
-      _period_month: occupant.current_month,
+      _amount:
+        Number(occupant.balance_this_month) ||
+        Number(occupant.amount_per_bed_per_month),
+      _period_month: defaultPeriod,
       _payment_date: new Date().toISOString().slice(0, 10),
       _method: 'cash',
       _reference: '',
@@ -647,9 +691,8 @@ export default function HostelsPage() {
       toast.success('Payment recorded');
       setPaying(null);
       await load();
-    } catch (e) {
-      toast.error(getErr(e, 'Failed to record payment'));
-    } finally { setSaving(false); }
+    } catch (e) { toast.error(getErr(e, 'Failed to record payment')); }
+    finally { setSaving(false); }
   };
 
   const openDetail = async (occupant: Occupant) => {
@@ -681,7 +724,7 @@ export default function HostelsPage() {
   const requestCheckout = (occupant: Occupant) =>
     setConfirm({
       title: `Check out ${occupant.user_name}?`,
-      message: `They will be removed from ${occupant.hostel_name} · Room ${occupant.room_number}. Payments already recorded remain.`,
+      message: `They will be removed from ${occupant.hostel_name} · Room ${occupant.room_number}.`,
       confirmLabel: 'Check out',
       variant: 'danger',
       onConfirm: async () => {
@@ -693,7 +736,6 @@ export default function HostelsPage() {
       },
     });
 
-  /* Build occupant kebab items once */
   const renderOccupantActions = (o: Occupant) => (close: () => void) => (
     <>
       <MenuItem icon={Eye} label="View details" onClick={() => { close(); openDetail(o); }} />
@@ -705,7 +747,6 @@ export default function HostelsPage() {
     </>
   );
 
-  /* Build room kebab items once */
   const renderRoomActions = (r: HostelRoom) => (close: () => void) => (
     <>
       <MenuItem icon={Pencil} label="Edit room"
@@ -716,9 +757,6 @@ export default function HostelsPage() {
     </>
   );
 
-  /* ══════════════════════════════════════════════════════════════════
-     RENDER
-     ══════════════════════════════════════════════════════════════════ */
   return (
     <div className="animate-fade-up">
       <PageHeader
@@ -730,6 +768,15 @@ export default function HostelsPage() {
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               <span className="hidden sm:inline">Refresh</span>
             </button>
+
+            {canManagePaymentStart && tab === 'occupants' && occupants.length > 0 && (
+              <button className="btn-outline" onClick={openBulkSetPaymentStart}>
+                <CalendarClock className="h-4 w-4" />
+                <span className="hidden sm:inline">Set Payment Start</span>
+                <span className="sm:hidden">Start Date</span>
+              </button>
+            )}
+
             {tab === 'hostels' && (
               <button className="btn-accent" onClick={openNewHostel}>
                 <Plus className="h-4 w-4" />
@@ -762,21 +809,49 @@ export default function HostelsPage() {
         }
       />
 
-      {/* Stat strip — 2 cols on mobile */}
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
         <StatCard label="Active Hostels" value={num(stats.hostels)} icon={Building2} tone="sky"
           sub={`${stats.totalBeds} total beds`} compact />
         <StatCard label="Occupancy" value={`${stats.occupancyRate}%`} icon={Users}
           tone={stats.occupancyRate >= 90 ? 'amber' : 'emerald'}
           sub={`${stats.occupiedBeds} / ${stats.totalBeds} beds`} compact />
-        <StatCard label="Collected" value={money(stats.totalPaid)} icon={Wallet}
-          tone="emerald" sub={`Expected ${money(stats.totalExpected)}`} compact />
-        <StatCard label="Outstanding" value={money(stats.totalBalance)} icon={AlertTriangle}
+        <StatCard label="Expected" value={money(stats.totalExpected)} icon={TrendingUp}
+          tone="slate" sub="This month" compact />
+        <StatCard label="Actually Collected" value={money(stats.totalPaid)} icon={CircleDollarSign}
+          tone="emerald" sub={`${stats.collectionPct}% of expected`} compact />
+        <StatCard label="Outstanding" value={money(stats.totalBalance)} icon={Clock}
           tone={stats.totalBalance > 0 ? 'amber' : 'emerald'}
-          sub={stats.totalBalance > 0 ? 'To be collected' : 'All settled'} compact />
+          sub={stats.totalBalance > 0 ? 'Still owed this month' : 'All settled'} compact />
+        <StatCard label="Prepaid" value={money(stats.totalPrepaid)} icon={PiggyBank}
+          tone={stats.totalPrepaid > 0 ? 'violet' : 'slate'}
+          sub={stats.totalPrepaid > 0 ? `${stats.totalPrepaidMonths} month${stats.totalPrepaidMonths === 1 ? '' : 's'} ahead` : 'No future credits'} compact />
       </div>
 
-      {/* Tabs — responsive */}
+      {stats.totalExpected > 0 && (
+        <div className="card !p-3 mb-4">
+          <div className="flex items-center justify-between text-[11px] mb-1.5">
+            <span className="font-bold uppercase tracking-wider text-slate-500">Portfolio Collection — This Month</span>
+            <span className="font-bold text-slate-700 tabular-nums">{stats.collectionPct}%</span>
+          </div>
+          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${
+                stats.collectionPct >= 80
+                  ? 'bg-gradient-to-r from-emerald-500 to-emerald-400'
+                  : stats.collectionPct >= 40
+                    ? 'bg-gradient-to-r from-sky-500 to-emerald-500'
+                    : 'bg-gradient-to-r from-amber-500 to-amber-400'
+              }`}
+              style={{ width: `${stats.collectionPct}%` }}
+            />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500 tabular-nums">
+            <span>Received {money(stats.totalPaid)}</span>
+            <span>Expected {money(stats.totalExpected)}</span>
+          </div>
+        </div>
+      )}
+
       <div className="mb-4">
         <ResponsiveTabs
           tabs={[
@@ -789,9 +864,7 @@ export default function HostelsPage() {
         />
       </div>
 
-      {/* ══════════════════════════════════════════════════════════════
-         TAB 1 — OCCUPANTS
-         ══════════════════════════════════════════════════════════════ */}
+      {/* ══ TAB 1 — OCCUPANTS ══════════════════════════════════════ */}
       {tab === 'occupants' && (
         <>
           <div className="card mb-4 !p-3">
@@ -816,6 +889,17 @@ export default function HostelsPage() {
                   <span className="ml-1 h-2 w-2 rounded-full bg-sky-500" />
                 )}
               </button>
+
+              {canManagePaymentStart && occupants.length > 0 && (
+                <button
+                  onClick={openBulkSetPaymentStart}
+                  className="btn-outline shrink-0"
+                  title="Set payment start date for all occupants"
+                >
+                  <CalendarClock className="h-4 w-4" />
+                  <span className="hidden sm:inline">Payment Start</span>
+                </button>
+              )}
             </div>
 
             {showFilters && (
@@ -850,6 +934,7 @@ export default function HostelsPage() {
                   <tr className="bg-slate-50/70 border-b border-slate-100">
                     <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2.5">Occupant</th>
                     <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Room</th>
+                    <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Billing Start</th>
                     <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Monthly Rate</th>
                     <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Paid</th>
                     <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Balance</th>
@@ -859,6 +944,8 @@ export default function HostelsPage() {
                 <tbody>
                   {filteredOccupants.map((o) => {
                     const hasBalance = Number(o.balance_this_month) > 0;
+                    const billingNotStarted = o.is_billable === false;
+                    const prepaidLeft = Number(o.prepaid_remaining ?? 0);
                     return (
                       <tr
                         key={o.id}
@@ -871,10 +958,17 @@ export default function HostelsPage() {
                               {o.user_name?.charAt(0).toUpperCase() || '?'}
                             </div>
                             <div className="min-w-0">
-                              <div className="text-[13px] font-semibold text-slate-800 truncate">{o.user_name}</div>
-                              <div className="text-[11px] text-slate-500 truncate">
-                                {o.user_username ? `@${o.user_username}` : o.user_email || '—'}
+                              <div className="text-[13px] font-semibold text-slate-800 truncate flex items-center gap-1.5">
+                                {o.user_name}
+                                {billingNotStarted && (
+                                  <span className="inline-flex items-center rounded-full bg-sky-50 px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-wider text-sky-700 ring-1 ring-sky-200">
+                                    Not billing yet
+                                  </span>
+                                )}
                               </div>
+                              {o.user_username && (
+                                <div className="text-[11px] text-slate-500 truncate">@{o.user_username}</div>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -882,21 +976,33 @@ export default function HostelsPage() {
                           <div className="text-[12px] font-semibold text-slate-800">Room {o.room_number}</div>
                           <div className="text-[10px] text-slate-500">{o.hostel_name}</div>
                         </td>
+                        <td className="px-3 py-2.5">
+                          <div className="text-[12px] font-semibold text-slate-700 whitespace-nowrap">
+                            {o.payment_start_month ? monthLabel(o.payment_start_month) : '—'}
+                          </div>
+                          <div className="text-[10px] text-slate-400 whitespace-nowrap">
+                            {o.check_in ? `Check-in ${fmtDate(o.check_in)}` : ''}
+                          </div>
+                        </td>
                         <td className="px-3 py-2.5 text-right text-[12px] text-slate-700 whitespace-nowrap tabular-nums">
                           {money(o.amount_per_bed_per_month)}
                         </td>
                         <td className="px-3 py-2.5 text-right text-[12px] font-semibold text-emerald-700 whitespace-nowrap tabular-nums">
                           {money(o.paid_this_month)}
-                          {o.prepaid_total > 0 && (
+                          {prepaidLeft > 0 && (
                             <div className="text-[10px] text-sky-600 font-semibold">
-                              +{money(o.prepaid_total)} prepaid
+                              +{money(prepaidLeft)} prepaid
                             </div>
                           )}
                         </td>
                         <td className={`px-3 py-2.5 text-right text-[12px] font-semibold whitespace-nowrap tabular-nums ${
                           hasBalance ? 'text-amber-700' : 'text-slate-400'
                         }`}>
-                          {hasBalance ? money(o.balance_this_month) : '✓ Settled'}
+                          {billingNotStarted
+                            ? '—'
+                            : hasBalance
+                              ? money(o.balance_this_month)
+                              : '✓ Settled'}
                         </td>
                         <td className="px-2 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                           <KebabMenu estimatedHeight={220}>
@@ -908,7 +1014,7 @@ export default function HostelsPage() {
                   })}
                   {!filteredOccupants.length && !loading && (
                     <tr>
-                      <td colSpan={6} className="py-14 text-center text-slate-400">
+                      <td colSpan={7} className="py-14 text-center text-slate-400">
                         <Users className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                         {occupants.length ? 'No occupants match the filters.' : 'No occupants yet — click "Add Students" to assign students to rooms.'}
                       </td>
@@ -923,6 +1029,8 @@ export default function HostelsPage() {
           <div className="md:hidden space-y-3">
             {filteredOccupants.map((o) => {
               const hasBalance = Number(o.balance_this_month) > 0;
+              const billingNotStarted = o.is_billable === false;
+              const prepaidLeft = Number(o.prepaid_remaining ?? 0);
               return (
                 <div key={o.id} className="card !p-0 overflow-hidden">
                   <button
@@ -935,16 +1043,25 @@ export default function HostelsPage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-[13px] font-bold text-slate-900 truncate">{o.user_name}</div>
-                        <div className="text-[10px] text-slate-500 truncate">
-                          {o.user_username ? `@${o.user_username}` : o.user_email || '—'}
-                        </div>
+                        {o.user_username && (
+                          <div className="text-[10px] text-slate-500 truncate">@{o.user_username}</div>
+                        )}
                         <div className="text-[11px] text-slate-600 mt-1">
                           Room <strong className="text-slate-800">{o.room_number}</strong>
                           <span className="text-slate-400 mx-1.5">·</span>
                           {o.hostel_name}
                         </div>
+                        {o.payment_start_month && (
+                          <div className="text-[10px] text-sky-700 mt-0.5 font-semibold">
+                            Billing from {monthLabel(o.payment_start_month)}
+                          </div>
+                        )}
                       </div>
-                      {hasBalance ? (
+                      {billingNotStarted ? (
+                        <span className="shrink-0 inline-flex items-center rounded-full bg-sky-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-700 ring-1 ring-sky-200">
+                          Not yet
+                        </span>
+                      ) : hasBalance ? (
                         <span className="shrink-0 inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-700 ring-1 ring-amber-200">
                           Owes
                         </span>
@@ -968,20 +1085,22 @@ export default function HostelsPage() {
                       <div className="text-[12px] font-bold text-emerald-700 mt-0.5 tabular-nums">
                         {money(o.paid_this_month)}
                       </div>
-                      {o.prepaid_total > 0 && (
+                      {prepaidLeft > 0 && (
                         <div className="text-[9px] text-sky-600 font-semibold mt-0.5">
-                          +{money(o.prepaid_total)} prepaid
+                          +{money(prepaidLeft)} prepaid
                         </div>
                       )}
                     </div>
-                    <div className={`px-2.5 py-2.5 text-center ${hasBalance ? 'bg-amber-50/50' : ''}`}>
+                    <div className={`px-2.5 py-2.5 text-center ${hasBalance && !billingNotStarted ? 'bg-amber-50/50' : ''}`}>
                       <div className={`text-[9px] uppercase tracking-wider font-bold ${
-                        hasBalance ? 'text-amber-700' : 'text-slate-500'
+                        hasBalance && !billingNotStarted ? 'text-amber-700' : 'text-slate-500'
                       }`}>Balance</div>
                       <div className={`text-[12px] font-bold mt-0.5 tabular-nums ${
-                        hasBalance ? 'text-amber-700' : 'text-slate-400'
+                        billingNotStarted
+                          ? 'text-slate-400'
+                          : hasBalance ? 'text-amber-700' : 'text-slate-400'
                       }`}>
-                        {hasBalance ? money(o.balance_this_month) : '✓'}
+                        {billingNotStarted ? '—' : hasBalance ? money(o.balance_this_month) : '✓'}
                       </div>
                     </div>
                   </div>
@@ -1024,9 +1143,7 @@ export default function HostelsPage() {
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════
-         TAB 2 — HOSTELS
-         ══════════════════════════════════════════════════════════════ */}
+      {/* ══ TAB 2 — HOSTELS ════════════════════════════════════════ */}
       {tab === 'hostels' && (
         <>
           <div className="card mb-4 !p-3">
@@ -1058,10 +1175,21 @@ export default function HostelsPage() {
                   key={h.id}
                   hostel={h}
                   money={money}
+                  financials={hostelFinancials[h.id]}
                   onEdit={() => openEditHostel(h)}
                   onArchive={() => requestArchiveHostel(h)}
                   onDelete={() => requestDeleteHostel(h)}
                   onAddRoom={() => openNewRoom(h.id)}
+                  onSetPaymentStart={
+                    canManagePaymentStart
+                      ? () => {
+                          setSettingPaymentStart({
+                            hostel_id: h.id,
+                            payment_start_date: currentMonthStart(),
+                          });
+                        }
+                      : undefined
+                  }
                 />
               ))}
             </div>
@@ -1069,9 +1197,7 @@ export default function HostelsPage() {
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════
-         TAB 3 — ROOMS
-         ══════════════════════════════════════════════════════════════ */}
+      {/* ══ TAB 3 — ROOMS ══════════════════════════════════════════ */}
       {tab === 'rooms' && (
         <>
           <div className="card mb-4 !p-3">
@@ -1105,15 +1231,13 @@ export default function HostelsPage() {
             </div>
           </div>
 
-          {/* Desktop table */}
           <div className="hidden md:block card overflow-hidden !p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-slate-50/70 border-b border-slate-100">
                     <th className="w-10 px-3 py-2.5">
-                      <input
-                        type="checkbox"
+                      <input type="checkbox"
                         checked={
                           filteredRooms.filter((r) => r.active_occupants === 0).length > 0 &&
                           filteredRooms.filter((r) => r.active_occupants === 0)
@@ -1121,8 +1245,7 @@ export default function HostelsPage() {
                         }
                         onChange={toggleSelectAll}
                         className="h-4 w-4 rounded border-slate-300"
-                        title="Select all deletable rooms"
-                      />
+                        title="Select all deletable rooms" />
                     </th>
                     <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Room</th>
                     <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Hostel</th>
@@ -1142,14 +1265,10 @@ export default function HostelsPage() {
                           isSelected ? 'bg-sky-50/60' : 'hover:bg-slate-50/60'
                         }`}>
                         <td className="px-3 py-2.5">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            disabled={occupied}
+                          <input type="checkbox" checked={isSelected} disabled={occupied}
                             onChange={() => toggleSelectedIfAllowed(r)}
                             className="h-4 w-4 rounded border-slate-300 disabled:opacity-40 disabled:cursor-not-allowed"
-                            title={occupied ? 'Cannot delete — room has occupants' : 'Select for deletion'}
-                          />
+                            title={occupied ? 'Cannot delete — room has occupants' : 'Select for deletion'} />
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center gap-2">
@@ -1198,13 +1317,11 @@ export default function HostelsPage() {
             </div>
           </div>
 
-          {/* Mobile cards */}
           <div className="md:hidden space-y-3">
             {filteredRooms.map((r) => {
               const occupied = r.active_occupants > 0;
               const isSelected = selectedRoomIds.has(r.id);
               const full = r.active_occupants >= r.capacity;
-
               return (
                 <div
                   key={r.id}
@@ -1212,7 +1329,6 @@ export default function HostelsPage() {
                     isSelected ? 'border-sky-400 bg-sky-50/40' : 'border-transparent'
                   }`}
                 >
-                  {/* Header */}
                   <div className="flex items-start gap-3 p-3.5">
                     {!occupied && (
                       <button
@@ -1234,7 +1350,6 @@ export default function HostelsPage() {
                         <DoorOpen className="h-3 w-3 text-slate-400" />
                       </div>
                     )}
-
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[13px] font-bold text-slate-900">Room {r.room_number}</span>
@@ -1242,7 +1357,6 @@ export default function HostelsPage() {
                       </div>
                       <div className="text-[11px] text-slate-600 mt-0.5 truncate">{r.hostel_name}</div>
                     </div>
-
                     <div className="shrink-0">
                       {full ? (
                         <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-700 ring-1 ring-amber-200">
@@ -1256,7 +1370,6 @@ export default function HostelsPage() {
                     </div>
                   </div>
 
-                  {/* Occupancy + rate */}
                   <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100">
                     <div className="px-3 py-2.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Occupancy</div>
@@ -1274,7 +1387,6 @@ export default function HostelsPage() {
                     </div>
                   </div>
 
-                  {/* Actions */}
                   <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
                     <button
                       onClick={() => openEditRoom(r)}
@@ -1311,9 +1423,9 @@ export default function HostelsPage() {
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════
-         CREATE / EDIT HOSTEL MODAL
-         ══════════════════════════════════════════════════════════════ */}
+      {/* ══ MODALS ═══════════════════════════════════════════════════ */}
+
+      {/* CREATE / EDIT HOSTEL */}
       <Modal open={!!editingHostel} onClose={() => setEditingHostel(null)}
         title={editingHostel?.id ? 'Edit Hostel' : 'Add Hostel'} maxWidth="max-w-md">
         {editingHostel && (
@@ -1342,9 +1454,7 @@ export default function HostelsPage() {
               </select>
             </div>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditingHostel(null)} className="btn-outline w-full sm:w-auto">
-                Cancel
-              </button>
+              <button onClick={() => setEditingHostel(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
               <button onClick={saveHostel} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : editingHostel.id ? 'Save Changes' : 'Create Hostel'}
               </button>
@@ -1353,9 +1463,7 @@ export default function HostelsPage() {
         )}
       </Modal>
 
-      {/* ══════════════════════════════════════════════════════════════
-         CREATE / EDIT ROOM MODAL
-         ══════════════════════════════════════════════════════════════ */}
+      {/* CREATE / EDIT ROOM */}
       <Modal open={!!editingRoom} onClose={() => setEditingRoom(null)}
         title={editingRoom?.id ? 'Edit Room' : 'Add Room'} maxWidth="max-w-lg">
         {editingRoom && (
@@ -1401,9 +1509,7 @@ export default function HostelsPage() {
               </div>
             </div>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditingRoom(null)} className="btn-outline w-full sm:w-auto">
-                Cancel
-              </button>
+              <button onClick={() => setEditingRoom(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
               <button onClick={saveRoom} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : editingRoom.id ? 'Save Changes' : 'Add Room'}
               </button>
@@ -1412,21 +1518,18 @@ export default function HostelsPage() {
         )}
       </Modal>
 
-      {/* ══════════════════════════════════════════════════════════════
-         BULK GENERATE ROOMS MODAL
-         ══════════════════════════════════════════════════════════════ */}
+      {/* BULK GENERATE ROOMS */}
       <Modal open={!!bulkGenerating} onClose={() => setBulkGenerating(null)}
         title="Generate Multiple Rooms" maxWidth="max-w-2xl">
         {bulkGenerating && (
           <div className="space-y-5">
-
             <div className="rounded-xl bg-gradient-to-r from-sky-50 to-emerald-50 border border-sky-100 p-3 sm:p-3.5 flex items-start gap-3">
               <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-sky-600 ring-1 ring-sky-100 shadow-sm">
                 <Sparkles className="h-4 w-4" />
               </div>
               <div className="text-[11px] text-slate-700 leading-relaxed">
-                Pick a hostel, a prefix (e.g. <code>LD</code>) and how many
-                rooms. Numbered sequentially: <strong>LD01, LD02, LD03…</strong>
+                Pick a hostel, a prefix (e.g. <code>LD</code>) and how many rooms.
+                Numbered sequentially: <strong>LD01, LD02, LD03…</strong>
               </div>
             </div>
 
@@ -1510,8 +1613,8 @@ export default function HostelsPage() {
                 )}
               </div>
               <div className="mt-2 text-[11px] text-slate-500">
-                {bulkGenerating.count} room{bulkGenerating.count === 1 ? '' : 's'} will be
-                created with {bulkGenerating.capacity} bed{bulkGenerating.capacity === 1 ? '' : 's'} each.
+                {bulkGenerating.count} room{bulkGenerating.count === 1 ? '' : 's'} will be created
+                with {bulkGenerating.capacity} bed{bulkGenerating.capacity === 1 ? '' : 's'} each.
                 Total beds: <strong>{bulkGenerating.count * bulkGenerating.capacity}</strong>.
               </div>
             </div>
@@ -1527,9 +1630,7 @@ export default function HostelsPage() {
         )}
       </Modal>
 
-      {/* ══════════════════════════════════════════════════════════════
-         BULK ADD STUDENTS MODAL
-         ══════════════════════════════════════════════════════════════ */}
+      {/* BULK ADD STUDENTS */}
       <Modal
         open={!!creatingOccupants}
         onClose={() => setCreatingOccupants(null)}
@@ -1548,9 +1649,7 @@ export default function HostelsPage() {
               const id = Number(s.room_id);
               pickedElsewhere.set(id, (pickedElsewhere.get(id) ?? 0) + 1);
             });
-
             const currentPick = Number(creatingOccupants.students[idx].room_id) || 0;
-
             return hostelRooms
               .map((r) => ({
                 ...r,
@@ -1561,8 +1660,7 @@ export default function HostelsPage() {
 
           return (
             <div className="space-y-4">
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div>
                   <label className="label">Hostel <span className="text-red-500">*</span></label>
                   <select
@@ -1587,14 +1685,22 @@ export default function HostelsPage() {
                 </div>
                 <div>
                   <label className="label">Check-in Date <span className="text-red-500">*</span></label>
-                  <input
-                    type="date"
-                    className="input"
+                  <input type="date" className="input"
                     value={creatingOccupants.check_in}
-                    onChange={(e) =>
-                      setCreatingOccupants({ ...creatingOccupants, check_in: e.target.value })
-                    }
-                  />
+                    onChange={(e) => setCreatingOccupants({ ...creatingOccupants, check_in: e.target.value })} />
+                </div>
+                <div>
+                  <label className="label">
+                    Payment Starts <span className="text-red-500">*</span>
+                  </label>
+                  <input type="date" className="input"
+                    value={creatingOccupants.payment_start_date}
+                    onChange={(e) => setCreatingOccupants({
+                      ...creatingOccupants, payment_start_date: e.target.value,
+                    })} />
+                  <p className="text-[9.5px] text-slate-500 mt-1 leading-tight">
+                    Billing is anchored to this month. Defaults to the 1st of this month.
+                  </p>
                 </div>
               </div>
 
@@ -1604,7 +1710,7 @@ export default function HostelsPage() {
                     Students ({rowCount})
                   </span>
                   <span className="text-[10px] text-slate-500 hidden sm:inline">
-                    Beds per room update as you assign students
+                    No login accounts are created.
                   </span>
                 </div>
 
@@ -1631,33 +1737,29 @@ export default function HostelsPage() {
                           </button>
                         </div>
 
-                        <input
-                          className="input"
-                          placeholder={`Student ${idx + 1} full name`}
-                          value={s.name}
-                          onChange={(e) => updateStudentRow(idx, { name: e.target.value })}
-                        />
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input className="input"
+                            placeholder={`Student ${idx + 1} full name`}
+                            value={s.name}
+                            onChange={(e) => updateStudentRow(idx, { name: e.target.value })} />
 
-                        <select
-                          className="input"
-                          value={s.room_id}
-                          disabled={!creatingOccupants.hostel_id}
-                          onChange={(e) =>
-                            updateStudentRow(idx, {
+                          <select className="input"
+                            value={s.room_id}
+                            disabled={!creatingOccupants.hostel_id}
+                            onChange={(e) => updateStudentRow(idx, {
                               room_id: e.target.value ? Number(e.target.value) : '',
-                            })
-                          }
-                        >
-                          <option value="">
-                            {creatingOccupants.hostel_id ? '— Pick a room —' : '— Pick a hostel first —'}
-                          </option>
-                          {rowRooms.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              Room {r.room_number} · {r.room_type} · {r.remaining} free ·{' '}
-                              {money(r.amount_per_bed_per_month)}/mo
+                            })}>
+                            <option value="">
+                              {creatingOccupants.hostel_id ? '— Pick a room —' : '— Pick a hostel first —'}
                             </option>
-                          ))}
-                        </select>
+                            {rowRooms.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                Room {r.room_number} · {r.room_type} · {r.remaining} free ·{' '}
+                                {money(r.amount_per_bed_per_month)}/mo
+                              </option>
+                            ))}
+                          </select>
+                        </div>
 
                         {overflow && pickedRow && (
                           <p className="text-[10px] text-amber-600">
@@ -1676,10 +1778,8 @@ export default function HostelsPage() {
                 </div>
 
                 <div className="p-3 border-t border-slate-100 bg-slate-50/50">
-                  <button
-                    onClick={addStudentRow}
-                    className="w-full flex items-center justify-center gap-2 rounded-lg border-2 border-dashed border-sky-300 px-3 py-2 text-[12px] font-semibold text-sky-700 hover:bg-sky-50 transition"
-                  >
+                  <button onClick={addStudentRow}
+                    className="w-full flex items-center justify-center gap-2 rounded-lg border-2 border-dashed border-sky-300 px-3 py-2 text-[12px] font-semibold text-sky-700 hover:bg-sky-50 transition">
                     <Plus className="h-3.5 w-3.5" /> Add another student
                   </button>
                 </div>
@@ -1696,11 +1796,7 @@ export default function HostelsPage() {
                   Cancel
                 </button>
                 <button onClick={saveOccupants} disabled={saving} className="btn-primary w-full sm:w-auto">
-                  {saving ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Plus className="h-4 w-4" />
-                  )}
+                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                   Add {rowCount} Student{rowCount === 1 ? '' : 's'}
                 </button>
               </div>
@@ -1709,9 +1805,123 @@ export default function HostelsPage() {
         })()}
       </Modal>
 
-      {/* ══════════════════════════════════════════════════════════════
-         RECORD PAYMENT MODAL
-         ══════════════════════════════════════════════════════════════ */}
+      {/* BULK SET PAYMENT START */}
+      <Modal
+        open={!!settingPaymentStart}
+        onClose={() => setSettingPaymentStart(null)}
+        title="Set Payment Start Date"
+        maxWidth="max-w-lg"
+      >
+        {settingPaymentStart && (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-gradient-to-r from-sky-50 to-emerald-50 border border-sky-100 p-3 sm:p-3.5 flex items-start gap-3">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-sky-600 ring-1 ring-sky-100 shadow-sm">
+                <CalendarClock className="h-4 w-4" />
+              </div>
+              <div className="text-[11px] text-slate-700 leading-relaxed">
+                This updates the billing start month for every active occupant
+                in the selected hostel. Existing payments are not affected —
+                only the month from which future billing applies.
+              </div>
+            </div>
+
+            <div>
+              <label className="label">Apply to</label>
+              <select className="input"
+                value={settingPaymentStart.hostel_id}
+                onChange={(e) => setSettingPaymentStart({
+                  ...settingPaymentStart,
+                  hostel_id: e.target.value === 'all' ? 'all' : Number(e.target.value),
+                })}>
+                <option value="all">
+                  All hostels ({occupants.length} occupant{occupants.length === 1 ? '' : 's'})
+                </option>
+                {activeHostels.map((h) => {
+                  const count = occupants.filter((o) => o.hostel_id === h.id).length;
+                  return (
+                    <option key={h.id} value={h.id}>
+                      {h.name} · {count} occupant{count === 1 ? '' : 's'}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div>
+              <label className="label">New Payment Start Date <span className="text-red-500">*</span></label>
+              <input type="date" className="input"
+                value={settingPaymentStart.payment_start_date}
+                onChange={(e) => setSettingPaymentStart({
+                  ...settingPaymentStart, payment_start_date: e.target.value,
+                })} />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Billing runs from the <strong>1st of this month</strong>.
+                Pick any date within the month — only the month matters.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(() => {
+                const now = new Date();
+                const presets = [
+                  { key: 'prev',     label: 'Previous month' },
+                  { key: 'current',  label: 'This month' },
+                  { key: 'next',     label: 'Next month' },
+                ] as const;
+                return presets.map((p) => {
+                  const d = new Date(now);
+                  if (p.key === 'prev') d.setMonth(d.getMonth() - 1);
+                  if (p.key === 'next') d.setMonth(d.getMonth() + 1);
+                  const iso = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+                  return (
+                    <button key={p.key}
+                      onClick={() => setSettingPaymentStart({
+                        ...settingPaymentStart, payment_start_date: iso,
+                      })}
+                      className="rounded-full bg-slate-100 hover:bg-sky-100 hover:text-sky-700 px-3 py-1 text-[11px] font-semibold text-slate-600 transition">
+                      {p.label}
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+
+            <div className="rounded-xl bg-slate-50 ring-1 ring-slate-100 p-3 flex items-center justify-between">
+              <div className="text-[12px] text-slate-700">
+                <strong className="text-slate-900">{previewAffectedCount}</strong>{' '}
+                occupant{previewAffectedCount === 1 ? '' : 's'} will be updated.
+              </div>
+              {previewAffectedCount === 0 && (
+                <span className="text-[10px] uppercase tracking-wider font-bold text-amber-700">
+                  Nothing to update
+                </span>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-amber-50 ring-1 ring-amber-100 p-3 flex items-start gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-900 leading-relaxed">
+                Existing payments stay attached to their original months.
+                Only the payment window (billable range) is changed.
+              </p>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setSettingPaymentStart(null)} className="btn-outline w-full sm:w-auto">
+                Cancel
+              </button>
+              <button onClick={submitPaymentStart}
+                disabled={saving || previewAffectedCount === 0}
+                className="btn-primary w-full sm:w-auto disabled:opacity-40">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarClock className="h-4 w-4" />}
+                Apply to {previewAffectedCount} occupant{previewAffectedCount === 1 ? '' : 's'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* RECORD PAYMENT */}
       <Modal open={!!paying} onClose={() => setPaying(null)}
         title={paying ? `Record Payment · ${paying.user_name}` : ''} maxWidth="max-w-lg">
         {paying && (
@@ -1731,6 +1941,19 @@ export default function HostelsPage() {
               </div>
             </div>
 
+            {paying.earliest_unpaid_month && (
+              <div className="rounded-xl bg-sky-50 border border-sky-100 p-3 flex items-start gap-2.5">
+                <div className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white text-sky-600 ring-1 ring-sky-100">
+                  <CalendarClock className="h-3.5 w-3.5" />
+                </div>
+                <p className="text-[11px] text-slate-700 leading-relaxed pt-0.5">
+                  Earliest unpaid month is{' '}
+                  <strong>{monthLabel(paying.earliest_unpaid_month)}</strong>.
+                  The payment will be applied there first, then forward.
+                </p>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Amount <span className="text-red-500">*</span></label>
@@ -1739,10 +1962,13 @@ export default function HostelsPage() {
                   onChange={(e) => setPaying({ ...paying, _amount: Number(e.target.value) || 0 } as any)} />
               </div>
               <div>
-                <label className="label">For Month <span className="text-red-500">*</span></label>
+                <label className="label">Apply From Month <span className="text-red-500">*</span></label>
                 <input type="date" className="input"
                   value={(paying as any)._period_month}
                   onChange={(e) => setPaying({ ...paying, _period_month: e.target.value } as any)} />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  The payment goes to the earliest unpaid month, not later than the date chosen here.
+                </p>
               </div>
               <div>
                 <label className="label">Payment Date <span className="text-red-500">*</span></label>
@@ -1796,43 +2022,51 @@ export default function HostelsPage() {
         )}
       </Modal>
 
-      {/* ══════════════════════════════════════════════════════════════
-         OCCUPANT DETAIL MODAL
-         ══════════════════════════════════════════════════════════════ */}
+      {/* OCCUPANT DETAIL */}
       <Modal open={!!viewing} onClose={() => setViewing(null)}
         title={viewing ? `Payments · ${viewing.user_name}` : ''} maxWidth="max-w-3xl">
         {viewing && (
           <div className="space-y-4 sm:space-y-5">
-            {/* Header */}
             <div className="rounded-xl bg-gradient-to-br from-sky-50 via-white to-emerald-50 border border-sky-100 p-3 sm:p-4 flex items-start gap-3 sm:gap-4">
               <div className="h-11 w-11 sm:h-14 sm:w-14 shrink-0 grid place-items-center rounded-2xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-bold text-[15px] sm:text-xl shadow-md shadow-sky-500/20">
                 {viewing.user_name?.charAt(0).toUpperCase() || '?'}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-[14px] sm:text-[15px] font-bold text-slate-900 truncate">{viewing.user_name}</div>
-                <div className="text-[11px] sm:text-[12px] text-slate-600 mt-0.5 flex items-center gap-2 sm:gap-3 flex-wrap">
-                  {viewing.user_username && (
+                {viewing.user_username && (
+                  <div className="text-[11px] sm:text-[12px] text-slate-600 mt-0.5 flex items-center gap-2 sm:gap-3 flex-wrap">
                     <span className="inline-flex items-center gap-1 truncate">
                       <AtSign className="h-3 w-3 text-slate-400 shrink-0" />
                       <span className="truncate">{viewing.user_username}</span>
                     </span>
-                  )}
-                  {viewing.user_email && (
-                    <span className="inline-flex items-center gap-1 truncate">
-                      <Mail className="h-3 w-3 text-slate-400 shrink-0" />
-                      <span className="truncate">{viewing.user_email}</span>
-                    </span>
-                  )}
-                </div>
+                  </div>
+                )}
                 <div className="text-[11px] sm:text-[12px] text-slate-600 mt-1.5 flex items-center gap-2 sm:gap-3 flex-wrap">
                   <span className="inline-flex items-center gap-1"><Home className="h-3 w-3 text-slate-400" /> {viewing.hostel_name}</span>
                   <span className="inline-flex items-center gap-1"><Bed className="h-3 w-3 text-slate-400" /> Room {viewing.room_number}</span>
-                  <span className="inline-flex items-center gap-1"><Calendar className="h-3 w-3 text-slate-400" /> {fmtDate(viewing.check_in)}</span>
+                  <span className="inline-flex items-center gap-1"><Calendar className="h-3 w-3 text-slate-400" /> Check-in {fmtDate(viewing.check_in)}</span>
+                  {viewing.payment_start_month && (
+                    <span className="inline-flex items-center gap-1">
+                      <CalendarClock className="h-3 w-3 text-slate-400" />
+                      Billing from {monthLabel(viewing.payment_start_month)}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* 4 summary tiles — 2 cols on mobile */}
+            {viewing.is_billable === false && (
+              <div className="rounded-xl bg-sky-50 border border-sky-100 p-3 flex items-start gap-2.5">
+                <div className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white text-sky-600 ring-1 ring-sky-100">
+                  <CalendarClock className="h-3.5 w-3.5" />
+                </div>
+                <p className="text-[11px] text-slate-700 leading-relaxed pt-0.5">
+                  Billing hasn't started yet. First billable month is{' '}
+                  <strong>{viewing.payment_start_month ? monthLabel(viewing.payment_start_month) : '—'}</strong>.
+                </p>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 sm:p-3 text-center">
                 <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-500 font-bold">Monthly Rate</div>
@@ -1847,7 +2081,7 @@ export default function HostelsPage() {
               </div>
               <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-2.5 sm:p-3 text-center">
                 <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-sky-700 font-bold">Prepaid</div>
-                <div className="text-[12px] sm:text-[14px] font-bold text-sky-700 mt-1 tabular-nums">{money(viewing.prepaid_total)}</div>
+                <div className="text-[12px] sm:text-[14px] font-bold text-sky-700 mt-1 tabular-nums">{money(viewing.prepaid_remaining)}</div>
                 <div className="text-[9px] sm:text-[10px] text-sky-600/80 mt-0.5">
                   {viewing.prepaid_months_count > 0
                     ? `${viewing.prepaid_months_count} mo ahead`
@@ -1863,14 +2097,19 @@ export default function HostelsPage() {
                   Outstanding
                 </div>
                 <div className={`text-[12px] sm:text-[14px] font-bold mt-1 tabular-nums ${
-                  Number(viewing.balance_this_month) > 0 ? 'text-amber-700' : 'text-slate-500'
+                  viewing.is_billable === false
+                    ? 'text-slate-400'
+                    : Number(viewing.balance_this_month) > 0
+                      ? 'text-amber-700' : 'text-slate-500'
                 }`}>
-                  {Number(viewing.balance_this_month) > 0 ? money(viewing.balance_this_month) : '✓'}
+                  {viewing.is_billable === false
+                    ? '—'
+                    : Number(viewing.balance_this_month) > 0
+                      ? money(viewing.balance_this_month) : '✓'}
                 </div>
               </div>
             </div>
 
-            {/* Payment Summary card */}
             <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-sky-50/70 overflow-hidden">
               <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 border-b border-emerald-100">
                 <div className="grid h-6 w-6 place-items-center rounded-lg bg-emerald-100 text-emerald-700">
@@ -1897,9 +2136,9 @@ export default function HostelsPage() {
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Prepaid</div>
                   <div className={`text-[13px] sm:text-[15px] font-bold mt-0.5 tabular-nums ${
-                    viewing.prepaid_total > 0 ? 'text-sky-700' : 'text-slate-400'
+                    viewing.prepaid_remaining > 0 ? 'text-sky-700' : 'text-slate-400'
                   }`}>
-                    {viewing.prepaid_total > 0 ? money(viewing.prepaid_total) : '—'}
+                    {viewing.prepaid_remaining > 0 ? money(viewing.prepaid_remaining) : '—'}
                   </div>
                   <div className="text-[9px] sm:text-[10px] text-slate-500">
                     {viewing.prepaid_months_count > 0
@@ -1931,7 +2170,6 @@ export default function HostelsPage() {
               </div>
             </div>
 
-            {/* Monthly Breakdown */}
             <div className="rounded-xl border border-slate-200 overflow-hidden">
               <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-sky-50 via-white to-emerald-50 border-b border-slate-100">
                 <div className="h-1.5 w-1.5 rounded-full bg-sky-500" />
@@ -1982,7 +2220,6 @@ export default function HostelsPage() {
               </div>
             </div>
 
-            {/* Payment History */}
             <div className="rounded-xl border border-slate-200 overflow-hidden">
               <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-emerald-50 via-white to-white border-b border-slate-100">
                 <div className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -2062,7 +2299,7 @@ export default function HostelsPage() {
         )}
       </Modal>
 
-      {/* Confirm modal */}
+      {/* CONFIRM */}
       <Modal open={!!confirm} onClose={() => !confirmBusy && setConfirm(null)}
         title={confirm?.title ?? ''} maxWidth="max-w-md">
         {confirm && (
@@ -2095,14 +2332,6 @@ export default function HostelsPage() {
       </Modal>
     </div>
   );
-
-  function toggleSelectedIfAllowed(room: HostelRoom) {
-    if (room.active_occupants > 0) {
-      toast.error(`Room ${room.room_number} has ${room.active_occupants} occupant(s) — cannot be selected for deletion.`);
-      return;
-    }
-    toggleRoomSelection(room.id);
-  }
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -2113,6 +2342,9 @@ const TONES: Record<string, any> = {
   sky:     { bg: 'bg-sky-50',     text: 'text-sky-600',     ring: 'ring-sky-100',     gradient: 'from-sky-500 to-sky-400' },
   emerald: { bg: 'bg-emerald-50', text: 'text-emerald-600', ring: 'ring-emerald-100', gradient: 'from-emerald-500 to-emerald-400' },
   amber:   { bg: 'bg-amber-50',   text: 'text-amber-600',   ring: 'ring-amber-100',   gradient: 'from-amber-500 to-amber-400' },
+  rose:    { bg: 'bg-rose-50',    text: 'text-rose-600',    ring: 'ring-rose-100',    gradient: 'from-rose-500 to-rose-400' },
+  slate:   { bg: 'bg-slate-50',   text: 'text-slate-600',   ring: 'ring-slate-200',   gradient: 'from-slate-500 to-slate-400' },
+  violet:  { bg: 'bg-violet-50',  text: 'text-violet-600',  ring: 'ring-violet-100',  gradient: 'from-violet-500 to-violet-400' },
 };
 
 function StatCard({
@@ -2121,20 +2353,22 @@ function StatCard({
   label: string; value: string | number; icon: React.ElementType;
   tone?: keyof typeof TONES; sub?: string; compact?: boolean;
 }) {
-  const t = TONES[tone];
+  const t = TONES[tone] ?? TONES.slate;
   return (
     <div className={`card card-hover relative overflow-hidden ${compact ? '!p-3 sm:!p-4' : '!p-4'}`}>
       <div className={`absolute -right-4 -top-4 h-20 w-20 rounded-full bg-gradient-to-br ${t.gradient} opacity-[0.08]`} />
       <div className="flex items-start justify-between relative gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">{label}</div>
-          <div className={`mt-1 ${compact ? 'text-base sm:text-2xl' : 'text-2xl'} font-bold text-slate-900 tabular-nums break-words leading-tight`}>
+          <div className="text-[9.5px] uppercase tracking-wider text-slate-500 font-semibold truncate">
+            {label}
+          </div>
+          <div className={`mt-1 ${compact ? 'text-[14px] sm:text-[18px]' : 'text-2xl'} font-bold text-slate-900 tabular-nums break-words leading-tight`}>
             {value}
           </div>
-          {sub && <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 truncate">{sub}</div>}
+          {sub && <div className="text-[9.5px] sm:text-[10px] text-slate-500 mt-0.5 truncate">{sub}</div>}
         </div>
-        <div className={`grid ${compact ? 'h-8 w-8 sm:h-10 sm:w-10' : 'h-10 w-10'} shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
-          <Icon className={compact ? 'h-4 w-4 sm:h-5 sm:w-5' : 'h-5 w-5'} />
+        <div className={`grid ${compact ? 'h-8 w-8 sm:h-9 sm:w-9' : 'h-10 w-10'} shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
+          <Icon className={compact ? 'h-3.5 w-3.5 sm:h-4 sm:w-4' : 'h-5 w-5'} />
         </div>
       </div>
     </div>
@@ -2142,18 +2376,27 @@ function StatCard({
 }
 
 function HostelCard({
-  hostel, money, onEdit, onArchive, onDelete, onAddRoom,
+  hostel, money, financials, onEdit, onArchive, onDelete, onAddRoom, onSetPaymentStart,
 }: {
   hostel: Hostel;
   money: (n: number) => string;
+  financials?: HostelFinancials;
   onEdit: () => void;
   onArchive: () => void;
   onDelete: () => void;
   onAddRoom: () => void;
+  onSetPaymentStart?: () => void;
 }) {
   const occupancyPct = hostel.total_beds ? (hostel.occupied_beds / hostel.total_beds) * 100 : 0;
   const archived = !hostel.is_active;
   const hasOccupants = hostel.occupied_beds > 0;
+
+  const fin: HostelFinancials = financials ?? {
+    expected: 0, received: 0, outstanding: 0, prepaid: 0, prepaidMonths: 0, occupantCount: 0,
+  };
+  const collectedPct = fin.expected > 0
+    ? Math.min(100, Math.round((fin.received / fin.expected) * 100))
+    : 0;
 
   return (
     <div className={`card relative overflow-hidden ${archived ? 'opacity-70' : ''}`}>
@@ -2164,7 +2407,7 @@ function HostelCard({
         : 'bg-slate-200'
       }`} />
 
-      <div className="flex items-start justify-between mb-4 pt-1 gap-2">
+      <div className="flex items-start justify-between mb-3 pt-1 gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${
             archived ? 'bg-slate-100 text-slate-400' : 'bg-gradient-to-br from-sky-500 to-emerald-500 text-white shadow-md shadow-sky-500/20'
@@ -2182,6 +2425,9 @@ function HostelCard({
             </div>
             <div className="text-[11px] text-slate-500 capitalize">
               {hostel.gender} · {hostel.total_rooms} room{hostel.total_rooms === 1 ? '' : 's'}
+              {fin.occupantCount > 0 && (
+                <> · {fin.occupantCount} occupant{fin.occupantCount === 1 ? '' : 's'}</>
+              )}
             </div>
           </div>
         </div>
@@ -2200,6 +2446,12 @@ function HostelCard({
               <>
                 <MenuItem icon={Pencil} label="Edit hostel"
                   onClick={() => { close(); onEdit(); }} />
+                {onSetPaymentStart && fin.occupantCount > 0 && (
+                  <MenuItem
+                    icon={CalendarClock}
+                    label="Set payment start"
+                    onClick={() => { close(); onSetPaymentStart(); }} />
+                )}
                 <MenuItem
                   icon={archived ? ArchiveRestore : Archive}
                   label={archived ? 'Restore hostel' : 'Archive hostel'}
@@ -2215,6 +2467,87 @@ function HostelCard({
             )}
           </KebabMenu>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50/80 via-white to-slate-50/40 p-2.5 sm:p-3 mb-3">
+        <div className="flex items-center justify-between mb-2">
+          <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            This Month · {new Date().toLocaleDateString('en-GB', { month: 'long' })}
+          </div>
+          {fin.expected > 0 && (
+            <div className="text-[10px] font-semibold text-slate-600 tabular-nums">
+              {collectedPct}% collected
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
+          <div className="rounded-lg bg-white ring-1 ring-slate-100 px-2 py-1.5">
+            <div className="flex items-center gap-1 text-[8.5px] uppercase tracking-wider text-slate-500 font-bold">
+              <TrendingUp className="h-2.5 w-2.5" />
+              Expected
+            </div>
+            <div className="text-[12px] sm:text-[13px] font-bold text-slate-800 mt-0.5 tabular-nums break-words">
+              {money(fin.expected)}
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-emerald-50/70 ring-1 ring-emerald-100 px-2 py-1.5">
+            <div className="flex items-center gap-1 text-[8.5px] uppercase tracking-wider text-emerald-700 font-bold">
+              <CircleDollarSign className="h-2.5 w-2.5" />
+              Received
+            </div>
+            <div className="text-[12px] sm:text-[13px] font-bold text-emerald-700 mt-0.5 tabular-nums break-words">
+              {money(fin.received)}
+            </div>
+          </div>
+
+          <div className={`rounded-lg ring-1 px-2 py-1.5 ${
+            fin.outstanding > 0 ? 'bg-amber-50/70 ring-amber-100' : 'bg-slate-50 ring-slate-100'
+          }`}>
+            <div className={`flex items-center gap-1 text-[8.5px] uppercase tracking-wider font-bold ${
+              fin.outstanding > 0 ? 'text-amber-700' : 'text-slate-500'
+            }`}>
+              <Clock className="h-2.5 w-2.5" />
+              Outstanding
+            </div>
+            <div className={`text-[12px] sm:text-[13px] font-bold mt-0.5 tabular-nums break-words ${
+              fin.outstanding > 0 ? 'text-amber-700' : 'text-slate-400'
+            }`}>
+              {fin.outstanding > 0 ? money(fin.outstanding) : '✓ 0'}
+            </div>
+          </div>
+
+          <div className={`rounded-lg ring-1 px-2 py-1.5 ${
+            fin.prepaid > 0 ? 'bg-sky-50/70 ring-sky-100' : 'bg-slate-50 ring-slate-100'
+          }`}>
+            <div className={`flex items-center gap-1 text-[8.5px] uppercase tracking-wider font-bold ${
+              fin.prepaid > 0 ? 'text-sky-700' : 'text-slate-500'
+            }`}>
+              <PiggyBank className="h-2.5 w-2.5" />
+              Prepaid
+            </div>
+            <div className={`text-[12px] sm:text-[13px] font-bold mt-0.5 tabular-nums break-words ${
+              fin.prepaid > 0 ? 'text-sky-700' : 'text-slate-400'
+            }`}>
+              {fin.prepaid > 0 ? money(fin.prepaid) : '—'}
+            </div>
+            {fin.prepaidMonths > 0 && (
+              <div className="text-[8.5px] text-sky-600/80 font-semibold mt-0.5">
+                {fin.prepaidMonths} mo ahead
+              </div>
+            )}
+          </div>
+        </div>
+
+        {fin.expected > 0 && (
+          <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-400 transition-all"
+              style={{ width: `${collectedPct}%` }}
+            />
+          </div>
+        )}
       </div>
 
       <div className="space-y-1.5 mb-4 max-h-56 overflow-y-auto pr-1">

@@ -4,14 +4,15 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import {
   BarChart3, TrendingUp, TrendingDown, Wallet, Receipt, ClipboardList,
-  Package, BedDouble, UtensilsCrossed, Loader2, RefreshCw, Calendar,
-  Building2, X, Printer, ArrowUpRight, ArrowDownRight,
+  Package, BedDouble, UtensilsCrossed, Loader2, RefreshCw,
+  Building2, X, ArrowUpRight, ArrowDownRight,
   CheckCircle2, Clock, XCircle, AlertTriangle, DollarSign, Activity,
   ShoppingBag, Eye, ChevronRight, Car, Wrench, ShieldAlert, Gauge,
-  MapPin,
+  MapPin, Download, FileText, FileSpreadsheet, History, Check,
+  Eye as EyeIcon,
 } from 'lucide-react';
 import { api, getErr } from '@/lib/api';
-import { fmtMoney, fmtNum, fmtDate, titleCase } from '@/lib/dates';
+import { fmtMoney, fmtNum, fmtDate, fmtDateTime, titleCase } from '@/lib/dates';
 import { getUser, User } from '@/lib/auth';
 import { ResponsiveTabs } from '@/components/ResponsiveTabs';
 import { toast } from 'sonner';
@@ -20,7 +21,12 @@ import { toast } from 'sonner';
    TYPES
    ══════════════════════════════════════════════════════════════════════ */
 type AnyObj = Record<string, any>;
-type TabKey = 'overview' | 'revenue' | 'expenses' | 'operations' | 'fleet' | 'hostels' | 'invoices';
+type TabKey =
+  | 'overview' | 'revenue' | 'expenses' | 'operations'
+  | 'fleet' | 'hostels' | 'invoices'
+  | 'download';
+
+type FormatKey = 'pdf' | 'excel';
 
 const asArray = (d: any): AnyObj[] => (Array.isArray(d) ? d : (d?.data ?? []));
 
@@ -32,6 +38,7 @@ const TABS: { key: TabKey; label: string; icon: React.ElementType }[] = [
   { key: 'fleet',      label: 'Fleet',      icon: Car },
   { key: 'hostels',    label: 'Hostels',    icon: BedDouble },
   { key: 'invoices',   label: 'Invoices',   icon: Receipt },
+  { key: 'download',   label: 'Download',   icon: Download },
 ];
 
 const CATEGORY_COLORS = [
@@ -47,6 +54,13 @@ const CATEGORY_COLORS = [
 
 const PAYMENT_LABELS: Record<string, string> = {
   cash: 'Cash', mobile_money: 'Mobile Money', bank: 'Bank Transfer', voucher: 'Voucher',
+};
+
+const fmtBytes = (n: number): string => {
+  if (!n) return '—';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(2)} MB`;
 };
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -85,6 +99,23 @@ export default function ReportsPage() {
   const [loading, setLoading]       = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
+  /* Download tab state */
+  const [reportMeta, setReportMeta] = useState<{ key: string; label: string }[]>([]);
+  const [selected, setSelected]     = useState<Set<string>>(new Set());
+  const [format, setFormat]         = useState<FormatKey>('pdf');
+
+  const [preview, setPreview]       = useState<Record<string, any> | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewTab, setPreviewTab]   = useState<string | null>(null);
+
+  const [downloading, setDownloading] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pendingAll, setPendingAll]   = useState(false);
+
+  const [history, setHistory]         = useState<any[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+
   /* ══════════════════════════════════════════════════════════════════
      BOOTSTRAP
      ══════════════════════════════════════════════════════════════════ */
@@ -103,6 +134,12 @@ export default function ReportsPage() {
   useEffect(() => {
     api.get('/outlets')
       .then((r) => setOutlets(asArray(r.data)))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    api.get('/reports/meta')
+      .then((r) => setReportMeta(r.data.reports ?? []))
       .catch(() => {});
   }, []);
 
@@ -170,6 +207,17 @@ export default function ReportsPage() {
 
   const refresh = () => { setRefreshing(true); load(); };
 
+  const loadHistory = useCallback(async () => {
+    setHistoryBusy(true);
+    try {
+      const { data } = await api.get('/reports/history');
+      setHistory(data ?? []);
+    } catch (e) { toast.error(getErr(e)); }
+    finally { setHistoryBusy(false); }
+  }, []);
+
+  useEffect(() => { if (showHistory) loadHistory(); }, [showHistory, loadHistory]);
+
   /* ══════════════════════════════════════════════════════════════════
      DATE PRESETS
      ══════════════════════════════════════════════════════════════════ */
@@ -204,7 +252,7 @@ export default function ReportsPage() {
   };
 
   /* ══════════════════════════════════════════════════════════════════
-     IN-RANGE CLIENT-SIDE FILTER
+     IN-RANGE FILTER
      ══════════════════════════════════════════════════════════════════ */
   const inRange = useCallback((iso: string | null | undefined) => {
     if (!iso) return false;
@@ -233,7 +281,6 @@ export default function ReportsPage() {
      AGGREGATES
      ══════════════════════════════════════════════════════════════════ */
   const agg = useMemo(() => {
-    /* ── DAILY SHEETS ─────────────────────────── */
     const approvedSheets = sheetsInRange.filter((s) => s.status === 'approved');
     const pendingSheets  = sheetsInRange.filter((s) => s.status === 'submitted');
     const rejectedSheets = sheetsInRange.filter((s) => s.status === 'rejected');
@@ -244,7 +291,6 @@ export default function ReportsPage() {
     const sheetCost    = approvedSheets.reduce((s, x) => s + Number(x.total_cost ?? 0), 0);
     const sheetBalance = approvedSheets.reduce((s, x) => s + Number(x.total_balance_value ?? 0), 0);
 
-    /* ── SUBSCRIPTIONS ───────────────────────── */
     const activeSubs  = subsInRange.filter((s) => s.status === 'active');
     const subsRevenue = subsInRange.reduce((s, x) => s + Number(x.amount_paid ?? 0), 0);
     const subsByMeal  = subsInRange.reduce((acc: Record<string, { count: number; revenue: number }>, s) => {
@@ -255,7 +301,6 @@ export default function ReportsPage() {
       return acc;
     }, {});
 
-    /* ── INVOICES ────────────────────────────── */
     const invTotal   = invoices.reduce((s, i) => s + Number(i.total ?? 0), 0);
     const invPaid    = invoices.reduce((s, i) => s + Number(i.amount_paid ?? 0), 0);
     const invBal     = invoices.reduce((s, i) => s + Number(i.balance ?? 0), 0);
@@ -267,7 +312,6 @@ export default function ReportsPage() {
       return acc;
     }, {});
 
-    /* ── EXPENSES ────────────────────────────── */
     const expTotal   = expenses.reduce((s, e) => s + Number(e.amount ?? 0), 0);
     const expPending = Number(expenseStats?.pending ?? 0);
     const expByCategory = expenses.reduce((acc: Record<string, number>, e) => {
@@ -281,22 +325,18 @@ export default function ReportsPage() {
       return acc;
     }, {});
 
-    /* ── HOSTELS ─────────────────────────────── */
     const totalBeds        = hostels.reduce((s, h) => s + Number(h.total_beds ?? 0), 0);
     const occupiedBeds     = hostels.reduce((s, h) => s + Number(h.occupied_beds ?? 0), 0);
     const hostelCollected  = occupants.reduce((s, o) => s + Number(o.paid_this_month ?? 0), 0);
     const hostelOutstanding = occupants.reduce((s, o) => s + Number(o.balance_this_month ?? 0), 0);
     const hostelPrepaid    = occupants.reduce((s, o) => s + Number(o.prepaid_total ?? 0), 0);
 
-    /* ── INVENTORY ───────────────────────────── */
     const lowStock   = inventory.filter((i) => Number(i.quantity) <= Number(i.reorder_level));
     const stockValue = inventory.reduce((s, i) => s + Number(i.quantity) * Number(i.unit_cost ?? 0), 0);
 
-    /* ── ORDERS ──────────────────────────────── */
     const ordersCompleted = orders.filter((o) => ['completed', 'delivered'].includes(o.status));
     const orderRevenue    = ordersCompleted.reduce((s, o) => s + Number(o.total ?? 0), 0);
 
-    /* ── CAR HIRE ────────────────────────────── */
     const carCompleted = carBookingsInRange.filter((b) => b.status === 'completed');
     const carOngoing   = carBookingsInRange.filter((b) => b.status === 'ongoing');
     const carPending   = carBookingsInRange.filter((b) => b.status === 'pending');
@@ -319,23 +359,14 @@ export default function ReportsPage() {
     const carBookingsWithDriver = carBookingsInRange.filter((b) => b.with_driver).length;
     const carBookingsSelfDrive  = carBookingsInRange.length - carBookingsWithDriver;
 
-    /* Vehicle utilisation ranking */
     const vehicleUtil = vehicles.map((v) => {
       const bks = carBookingsInRange.filter((b) => b.vehicle?.id === v.id);
       const revenue = bks
         .filter((b) => ['completed', 'ongoing'].includes(b.status))
         .reduce((s, b) => s + Number(b.total ?? 0), 0);
-      return {
-        id: v.id,
-        plate_no: v.plate_no,
-        make: v.make,
-        model: v.model,
-        bookings: bks.length,
-        revenue,
-      };
+      return { id: v.id, plate_no: v.plate_no, make: v.make, model: v.model, bookings: bks.length, revenue };
     }).sort((a, b) => b.revenue - a.revenue).slice(0, 8);
 
-    /* Maintenance cost */
     const carMaintCompleted = carMaintInRange.filter((m) => m.status === 'completed');
     const carMaintCost      = carMaintCompleted.reduce((s, m) => s + Number(m.cost ?? 0), 0);
     const carMaintScheduled = carMaintInRange.filter((m) => m.status === 'scheduled').length;
@@ -343,7 +374,6 @@ export default function ReportsPage() {
       m.status === 'scheduled' && m.scheduled_date && new Date(m.scheduled_date) < new Date()
     ).length;
 
-    /* Issues */
     const carIssuesOpen     = carIssuesInRange.filter((i) => ['open', 'in_review'].includes(i.status));
     const carIssuesResolved = carIssuesInRange.filter((i) => i.status === 'resolved');
     const carIssuesCritical = carIssuesOpen.filter((i) => i.severity === 'critical').length;
@@ -353,7 +383,6 @@ export default function ReportsPage() {
       return acc;
     }, {});
 
-    /* Compliance */
     const compliance = carStats?.compliance ?? {};
     const complianceAlerts =
       Number(compliance.insurance_expiring ?? 0) +
@@ -362,7 +391,6 @@ export default function ReportsPage() {
       Number(compliance.fitness_expired ?? 0) +
       Number(compliance.service_overdue ?? 0);
 
-    /* ── NET POSITION ────────────────────────── */
     const grossRevenue = sheetRevenue + subsRevenue + orderRevenue + hostelCollected + carRevenue;
     const netPosition  = grossRevenue - expTotal;
 
@@ -386,7 +414,6 @@ export default function ReportsPage() {
 
       orderRevenue, orderCount: orders.length, ordersCompleted: ordersCompleted.length,
 
-      /* car hire */
       carCompleted, carOngoing, carPending, carConfirmed, carCancelled,
       carRevenue, carBookingsCount: carBookingsInRange.length,
       carFleetTotal, carFleetAvailable, carFleetOnTrip, carFleetMaint, carFleetOOS,
@@ -433,6 +460,83 @@ export default function ReportsPage() {
   ]);
 
   /* ══════════════════════════════════════════════════════════════════
+     DOWNLOAD — selection, preview, download, history
+     ══════════════════════════════════════════════════════════════════ */
+  const toggleReport = (key: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  };
+
+  const selectAll = () => setSelected(new Set(reportMeta.map((r) => r.key)));
+  const clearAll  = () => setSelected(new Set());
+
+  const selectedCount = selected.size;
+
+  const loadPreview = useCallback(async () => {
+    if (selectedCount === 0) return;
+    setPreviewBusy(true);
+    try {
+      const { data } = await api.post('/reports/preview', {
+        reports: Array.from(selected),
+        from: fromDate || undefined,
+        to: toDate || undefined,
+        outlet_id: outletId !== 'all' ? outletId : undefined,
+      });
+      setPreview(data.data);
+      setPreviewTab(Object.keys(data.data)[0] ?? null);
+    } catch (e) {
+      toast.error(getErr(e, 'Failed to load preview'));
+    } finally { setPreviewBusy(false); }
+  }, [selected, selectedCount, fromDate, toDate, outletId]);
+
+  const triggerDownload = useCallback(async (all: boolean) => {
+    const reports = all ? reportMeta.map((r) => r.key) : Array.from(selected);
+    if (reports.length === 0) {
+      toast.error('Select at least one report.');
+      return;
+    }
+
+    setDownloading(true);
+    try {
+      const res = await api.post('/reports/download', {
+        reports,
+        format,
+        from: fromDate || undefined,
+        to: toDate || undefined,
+        outlet_id: outletId !== 'all' ? outletId : undefined,
+      }, { responseType: 'blob' });
+
+      const cd = res.headers['content-disposition'] || '';
+      const match = /filename\*?=(?:UTF-8''|")?([^";]+)/.exec(cd);
+      const fileName = match
+        ? decodeURIComponent(match[1].replace(/"/g, ''))
+        : `littledove_report_${Date.now()}.${format === 'pdf' ? 'pdf' : 'xlsx'}`;
+
+      const blob = new Blob([res.data]);
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      toast.success(`Downloaded ${fileName}`);
+      setConfirmOpen(false);
+      setPendingAll(false);
+      if (showHistory) loadHistory();
+    } catch (e) {
+      toast.error(getErr(e, 'Download failed'));
+    } finally {
+      setDownloading(false);
+    }
+  }, [selected, reportMeta, format, fromDate, toDate, outletId, showHistory, loadHistory]);
+
+  /* ══════════════════════════════════════════════════════════════════
      ROLE GUARD
      ══════════════════════════════════════════════════════════════════ */
   if (me && !['admin', 'coo', 'manager'].includes(me.role)) {
@@ -450,9 +554,6 @@ export default function ReportsPage() {
     );
   }
 
-  /* ══════════════════════════════════════════════════════════════════
-     LOADING
-     ══════════════════════════════════════════════════════════════════ */
   if (!me || loading) {
     return (
       <div className="grid place-items-center py-24">
@@ -478,21 +579,33 @@ export default function ReportsPage() {
               <BarChart3 className="h-5 w-5" />
             </div>
             <div>
-              <div className="text-lg font-extrabold text-slate-900">Reports & Analytics</div>
+              <div className="text-lg font-extrabold text-slate-900">Reports &amp; Analytics</div>
               <div className="text-[11px] text-slate-500">
                 Performance across revenue, expenses, operations, hostels and fleet
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={() => { setShowHistory((v) => !v); setTab('download'); }}
+              className={`btn-outline ${showHistory ? '!border-sky-400 !text-sky-700' : ''}`}
+            >
+              <History className="h-4 w-4" />
+              <span className="hidden sm:inline">History</span>
+            </button>
             <button onClick={refresh} disabled={refreshing} className="btn-outline">
               {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
-            <button onClick={() => window.print()} className="btn-outline" title="Print this report">
-              <Printer className="h-4 w-4" />
-              Print
+            <button
+              onClick={() => { setTab('download'); setPendingAll(true); setConfirmOpen(true); }}
+              disabled={downloading}
+              className="btn-accent"
+            >
+              <Download className="h-4 w-4" />
+              <span className="hidden sm:inline">Download All</span>
+              <span className="sm:hidden">All</span>
             </button>
           </div>
         </div>
@@ -612,12 +725,8 @@ export default function ReportsPage() {
         />
       </div>
 
-      {/* TABS — responsive (pills on desktop, dropdown on mobile) */}
-      <ResponsiveTabs
-        tabs={TABS}
-        active={tab}
-        onChange={setTab}
-      />
+      {/* TABS */}
+      <ResponsiveTabs tabs={TABS} active={tab} onChange={setTab} />
 
       {/* ══════════════════════════════════════════════════════════════
          TAB: OVERVIEW
@@ -823,7 +932,7 @@ export default function ReportsPage() {
          ══════════════════════════════════════════════════════════════ */}
       {tab === 'expenses' && (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
             <MiniStat label="Total Spent"      value={fmtMoney(agg.expTotal)}    tone="rose" />
             <MiniStat label="Entries"          value={fmtNum(agg.expCount)}      tone="slate" />
             <MiniStat label="Pending Approval" value={fmtMoney(agg.expPending)}  tone="amber" />
@@ -1451,7 +1560,7 @@ export default function ReportsPage() {
                         .slice(0, 10)
                         .map((i) => (
                           <tr key={i.id} className="border-t border-slate-100">
-                            <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">#{i.invoice_number}</td>
+                            <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">{i.invoice_number}</td>
                             <td className="px-3 py-2.5 text-slate-700 truncate max-w-[200px]">{i.bill_to}</td>
                             <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{fmtDate(i.invoice_date)}</td>
                             <td className="px-3 py-2.5"><InvoiceStatusBadge status={i.status} /></td>
@@ -1472,12 +1581,399 @@ export default function ReportsPage() {
         </div>
       )}
 
+      {/* ══════════════════════════════════════════════════════════════
+         TAB: DOWNLOAD
+         ══════════════════════════════════════════════════════════════ */}
+      {tab === 'download' && (
+        <div className="space-y-4">
+
+          {/* Download History */}
+          {showHistory && (
+            <div className="card !p-0 overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <div className="grid h-7 w-7 place-items-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+                    <History className="h-3.5 w-3.5" />
+                  </div>
+                  <div className="text-[12px] font-bold uppercase tracking-wider text-slate-600">
+                    Download History
+                  </div>
+                </div>
+                <button
+                  onClick={loadHistory}
+                  disabled={historyBusy}
+                  className="btn-outline btn-sm"
+                >
+                  {historyBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  Refresh
+                </button>
+              </div>
+
+              {historyBusy && history.length === 0 ? (
+                <div className="py-12 grid place-items-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-sky-500" />
+                </div>
+              ) : history.length === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-[12px]">
+                  No downloads recorded yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[12px] min-w-[720px]">
+                    <thead className="bg-slate-50/70 border-b border-slate-100">
+                      <tr>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2.5">When</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">By</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Reports</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Format</th>
+                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2.5">Rows</th>
+                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2.5">Size</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.map((h) => (
+                        <tr key={h.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/60">
+                          <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">
+                            {fmtDateTime(h.created_at)}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-semibold text-slate-800 truncate max-w-[160px]">
+                              {h.user?.full_name ?? '—'}
+                            </div>
+                            {h.user?.role && (
+                              <div className="text-[10px] text-slate-500 uppercase tracking-wider">
+                                {h.user.role}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex flex-wrap gap-1 max-w-[280px]">
+                              {h.report_labels.slice(0, 3).map((r: string) => (
+                                <span key={r} className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                                  {r}
+                                </span>
+                              ))}
+                              {h.report_labels.length > 3 && (
+                                <span className="inline-flex items-center rounded-full bg-sky-50 text-sky-700 px-2 py-0.5 text-[10px] font-semibold ring-1 ring-sky-100">
+                                  +{h.report_labels.length - 3} more
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span className={`inline-flex items-center gap-1 rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                              h.format === 'pdf'
+                                ? 'bg-rose-50 text-rose-700 ring-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                            }`}>
+                              {h.format === 'pdf'
+                                ? <FileText className="h-2.5 w-2.5" />
+                                : <FileSpreadsheet className="h-2.5 w-2.5" />}
+                              {h.format}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-slate-600 tabular-nums">
+                            {fmtNum(h.rows_count)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                            {fmtBytes(h.file_size)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Report picker + format + actions */}
+          <div className="card !p-5">
+            <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <div className="grid h-7 w-7 place-items-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100">
+                  <FileText className="h-3.5 w-3.5" />
+                </div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  Select Reports to Include
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={selectAll} className="text-[11px] font-semibold text-sky-600 hover:text-sky-700">
+                  Select all
+                </button>
+                <span className="text-slate-300">·</span>
+                <button onClick={clearAll} className="text-[11px] font-semibold text-slate-500 hover:text-slate-700">
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {reportMeta.map((r) => {
+                const active = selected.has(r.key);
+                return (
+                  <button
+                    key={r.key}
+                    onClick={() => toggleReport(r.key)}
+                    className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-left transition ${
+                      active
+                        ? 'border-sky-400 bg-sky-50 text-sky-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300'
+                    }`}
+                  >
+                    <div className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border-2 transition ${
+                      active ? 'bg-sky-500 border-sky-500 text-white' : 'border-slate-300 bg-white'
+                    }`}>
+                      {active && <Check className="h-3 w-3" />}
+                    </div>
+                    <span className="text-[12px] font-semibold truncate flex-1">{r.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-slate-100">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-2">
+                Format
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => setFormat('pdf')}
+                  className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 font-semibold text-[12px] transition ${
+                    format === 'pdf'
+                      ? 'border-rose-400 bg-rose-50 text-rose-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-rose-300'
+                  }`}
+                >
+                  <FileText className="h-4 w-4" />
+                  PDF Document
+                </button>
+                <button
+                  onClick={() => setFormat('excel')}
+                  className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 font-semibold text-[12px] transition ${
+                    format === 'excel'
+                      ? 'border-emerald-400 bg-emerald-50 text-emerald-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300'
+                  }`}
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  Excel Workbook
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
+              <button
+                onClick={loadPreview}
+                disabled={previewBusy || selectedCount === 0}
+                className="btn-outline flex-1 justify-center disabled:opacity-40"
+              >
+                {previewBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <EyeIcon className="h-4 w-4" />}
+                Preview {selectedCount > 0 ? `(${selectedCount})` : ''}
+              </button>
+              <button
+                onClick={() => { setPendingAll(false); setConfirmOpen(true); }}
+                disabled={selectedCount === 0}
+                className="btn-primary flex-1 justify-center disabled:opacity-40"
+              >
+                <Download className="h-4 w-4" />
+                Download {selectedCount > 0 ? `(${selectedCount})` : ''}
+              </button>
+            </div>
+
+            <div className="mt-3 rounded-lg bg-amber-50 ring-1 ring-amber-100 p-2.5 flex items-start gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-900 leading-relaxed">
+                Every download is logged with the name of the person who exported, the reports
+                selected, and the filters used. You can review the log from the History button.
+              </p>
+            </div>
+          </div>
+
+          {/* Preview */}
+          {preview && Object.keys(preview).length > 0 && (
+            <div className="card !p-0 overflow-hidden">
+              <div className="flex overflow-x-auto border-b border-slate-100">
+                {Object.keys(preview).map((key) => {
+                  const active = previewTab === key;
+                  const meta_r = reportMeta.find((r) => r.key === key);
+                  return (
+                    <button
+                      key={key}
+                      onClick={() => setPreviewTab(key)}
+                      className={`relative flex items-center gap-2 whitespace-nowrap px-4 py-3 text-[12px] font-semibold transition ${
+                        active
+                          ? 'text-sky-700 border-b-2 border-sky-500 -mb-px bg-sky-50/40'
+                          : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {meta_r?.label ?? key}
+                      <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                        active ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-600'
+                      }`}>
+                        {preview[key].rows.length}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {previewTab && preview[previewTab] && (
+                preview[previewTab].rows.length === 0 ? (
+                  <div className="py-16 text-center text-slate-400 text-[12px]">
+                    No data for the selected range.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[12px]">
+                      <thead className="bg-slate-50/70 border-b border-slate-100">
+                        <tr>
+                          {preview[previewTab].headers.map((h: string) => (
+                            <th
+                              key={h}
+                              className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2.5 whitespace-nowrap"
+                            >
+                              {h}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {preview[previewTab].rows.slice(0, 100).map((row: any[], ri: number) => (
+                          <tr key={ri} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/60">
+                            {row.map((cell, ci) => (
+                              <td
+                                key={ci}
+                                className={`px-4 py-2.5 ${
+                                  typeof cell === 'number' ? 'text-right tabular-nums' : 'text-slate-700'
+                                }`}
+                              >
+                                {typeof cell === 'number' && cell >= 1000
+                                  ? fmtNum(cell)
+                                  : cell ?? '—'}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {preview[previewTab].rows.length > 100 && (
+                      <div className="px-4 py-3 text-center text-[11px] text-slate-500 bg-slate-50 border-t border-slate-100">
+                        Showing first 100 rows · {preview[previewTab].rows.length - 100} more in the download
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* FOOTER */}
       <div className="text-center text-[11px] text-slate-400 py-4">
         Report generated from {agg.totalSheets} daily sheets, {agg.expCount} expenses,{' '}
         {agg.invCount} invoices, {agg.inventoryCount} inventory items,{' '}
         {agg.hostelCount} hostels, and {agg.carBookingsCount} car bookings.
       </div>
+
+      {/* ══════════════════════════════════════════════════════════════
+         DOWNLOAD CONFIRM MODAL
+         ══════════════════════════════════════════════════════════════ */}
+      {confirmOpen && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 backdrop-blur-sm p-4"
+          onClick={(e) => { if (e.target === e.currentTarget && !downloading) {
+            setConfirmOpen(false); setPendingAll(false);
+          } }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl animate-fade-up">
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div className="flex items-center gap-2">
+                <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white shadow-sm">
+                  <Download className="h-4 w-4" />
+                </div>
+                <h3 className="text-[14px] font-bold text-slate-900">
+                  {pendingAll ? 'Download all reports?' : `Download ${selectedCount} report${selectedCount === 1 ? '' : 's'}?`}
+                </h3>
+              </div>
+              <button
+                onClick={() => { if (!downloading) { setConfirmOpen(false); setPendingAll(false); } }}
+                disabled={downloading}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100 space-y-1.5 text-[12px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Format</span>
+                  <span className={`inline-flex items-center gap-1 rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                    format === 'pdf'
+                      ? 'bg-rose-50 text-rose-700 ring-rose-200'
+                      : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                  }`}>
+                    {format === 'pdf' ? <FileText className="h-2.5 w-2.5" /> : <FileSpreadsheet className="h-2.5 w-2.5" />}
+                    {format}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Reports</span>
+                  <span className="font-semibold text-slate-800">
+                    {pendingAll ? `All (${reportMeta.length})` : `${selectedCount} selected`}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Range</span>
+                  <span className="font-semibold text-slate-800">
+                    {fromDate ? fmtDate(fromDate) : 'Start'} → {toDate ? fmtDate(toDate) : 'Today'}
+                  </span>
+                </div>
+                {outletId !== 'all' && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Outlet</span>
+                    <span className="font-semibold text-slate-800 truncate">
+                      {outlets.find((o) => o.id === outletId)?.name ?? '—'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg bg-amber-50 ring-1 ring-amber-100 p-2.5 flex items-start gap-2">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <p className="text-[11px] text-amber-900 leading-relaxed">
+                  This download will be logged to the audit trail with your name, the time,
+                  and the filters you used.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 mt-5 pt-4 border-t border-slate-100">
+              <button
+                onClick={() => { setConfirmOpen(false); setPendingAll(false); }}
+                disabled={downloading}
+                className="btn-outline w-full sm:w-auto"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => triggerDownload(pendingAll)}
+                disabled={downloading}
+                className="btn-primary w-full sm:w-auto"
+              >
+                {downloading ? (
+                  <><Loader2 className="h-4 w-4 animate-spin" /> Generating…</>
+                ) : (
+                  <><Download className="h-4 w-4" /> Download</>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
