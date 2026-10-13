@@ -13,6 +13,7 @@ import { fmtMoney, fmtNum, fmtDate, fmtDateTime, titleCase } from '@/lib/dates';
 import { getUser, User } from '@/lib/auth';
 import { PageHeader } from '@/components/PageHeader';
 import { Modal } from '@/components/Modal';
+import { ResponsiveTabs } from '@/components/ResponsiveTabs';
 import { toast } from 'sonner';
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -75,8 +76,7 @@ const SEVERITY: Record<string, string> = {
 const SEVERITY_ORDER = ['minor', 'moderate', 'major', 'critical'];
 
 /* ══════════════════════════════════════════════════════════════════════
-   EXPIRY HELPERS — how many days until a date, and whether it needs
-   attention (already expired, or will expire within 30 days).
+   EXPIRY HELPERS
    ══════════════════════════════════════════════════════════════════════ */
 const daysUntil = (dateStr: string | null | undefined): number | null => {
   if (!dateStr) return null;
@@ -258,7 +258,6 @@ export default function CarHirePage() {
     return r;
   }, [logs, vehicleFilter, search]);
 
-  /* Vehicles with insurance/fitness expiring within 30 days or already expired */
   const expiringVehicles = useMemo(() =>
     vehicles.filter((v) => {
       const ins = expiryStatus(v.insurance_expiry);
@@ -590,10 +589,18 @@ export default function CarHirePage() {
   };
 
   /* ══════════════════════════════════════════════════════════════════
+     VISIBLE TABS (role-gated)
+     ══════════════════════════════════════════════════════════════════ */
+  const visibleTabs = useMemo(
+    () => TABS.filter((t) => t.key !== 'overview' || canManage),
+    [canManage]
+  );
+
+  /* ══════════════════════════════════════════════════════════════════
      RENDER
      ══════════════════════════════════════════════════════════════════ */
   return (
-    <div className="animate-fade-up space-y-6">
+    <div className="animate-fade-up space-y-5 sm:space-y-6">
 
       <PageHeader
         title="Car Hire"
@@ -606,26 +613,33 @@ export default function CarHirePage() {
           <div className="flex gap-2 flex-wrap">
             <button onClick={refresh} disabled={refreshing} className="btn-outline">
               {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             {canManage && tab === 'vehicles' && (
               <button onClick={openNewVehicle} className="btn-accent">
-                <Plus className="h-4 w-4" /> Add Vehicle
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Add Vehicle</span>
+                <span className="sm:hidden">Add</span>
               </button>
             )}
             {tab === 'bookings' && (
               <button onClick={openNewBooking} className="btn-accent" disabled={!vehicles.length}>
-                <Plus className="h-4 w-4" /> New Booking
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">New Booking</span>
+                <span className="sm:hidden">New</span>
               </button>
             )}
             {canManage && tab === 'maintenance' && (
               <button onClick={() => openNewMaintenance()} className="btn-accent" disabled={!vehicles.length}>
-                <Wrench className="h-4 w-4" /> Schedule
+                <Wrench className="h-4 w-4" />
+                <span className="hidden sm:inline">Schedule</span>
               </button>
             )}
             {canManage && tab === 'issues' && (
               <button onClick={() => openNewIssue()} className="btn-accent" disabled={!vehicles.length}>
-                <AlertTriangle className="h-4 w-4" /> Report Issue
+                <AlertTriangle className="h-4 w-4" />
+                <span className="hidden sm:inline">Report Issue</span>
+                <span className="sm:hidden">Report</span>
               </button>
             )}
           </div>
@@ -633,10 +647,10 @@ export default function CarHirePage() {
       />
 
       {/* ══════════════════════════════════════════════════════════════
-         EXPIRY ALERT BANNER — shown across all tabs
+         EXPIRY ALERT BANNER
          ══════════════════════════════════════════════════════════════ */}
       {canManage && expiringVehicles.length > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-rose-50 p-4">
+        <div className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-rose-50 p-3.5 sm:p-4">
           <div className="flex items-start gap-3">
             <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700 ring-1 ring-amber-200">
               <ShieldAlert className="h-4 w-4" />
@@ -645,7 +659,7 @@ export default function CarHirePage() {
               <div className="text-[12px] font-bold text-amber-900">
                 {expiringVehicles.length} vehicle{expiringVehicles.length === 1 ? '' : 's'} with expiring or expired compliance
               </div>
-              <div className="mt-2 space-y-1.5">
+              <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto pr-1">
                 {expiringVehicles.map((v) => {
                   const ins = expiryStatus(v.insurance_expiry);
                   const fit = expiryStatus(v.fitness_expiry);
@@ -682,7 +696,7 @@ export default function CarHirePage() {
          STATS STRIP
          ══════════════════════════════════════════════════════════════ */}
       {canManage && stats && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="Fleet Available"
             value={`${stats.vehicles?.available ?? 0} / ${stats.vehicles?.total ?? 0}`}
@@ -715,43 +729,27 @@ export default function CarHirePage() {
       )}
 
       {/* ══════════════════════════════════════════════════════════════
-         TABS
+         TABS — responsive (pills on desktop, dropdown on mobile)
          ══════════════════════════════════════════════════════════════ */}
-      <div className="card !p-0 overflow-hidden">
-        <div className="flex overflow-x-auto border-b border-slate-100">
-          {TABS.filter((t) => t.key !== 'overview' || canManage).map(({ key, label, icon: Icon }) => {
-            const active = tab === key;
-            return (
-              <button
-                key={key}
-                onClick={() => { setTab(key); setStatusFilter('all'); }}
-                className={`relative flex items-center gap-2 whitespace-nowrap px-4 py-3 text-[12px] font-semibold transition ${
-                  active
-                    ? 'text-sky-700 border-b-2 border-sky-500 -mb-px bg-sky-50/40'
-                    : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <ResponsiveTabs
+        tabs={visibleTabs}
+        active={tab}
+        onChange={(k) => { setTab(k); setStatusFilter('all'); }}
+      />
 
       {/* ══════════════════════════════════════════════════════════════
          TAB: OVERVIEW
          ══════════════════════════════════════════════════════════════ */}
       {tab === 'overview' && canManage && (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
             <MiniTile label="Available"      count={stats?.vehicles?.available ?? 0}      tone="emerald" icon={CheckCircle2} />
             <MiniTile label="On Trip"        count={stats?.vehicles?.on_trip ?? 0}        tone="sky"     icon={MapPin} />
             <MiniTile label="Maintenance"    count={stats?.vehicles?.maintenance ?? 0}    tone="amber"   icon={Wrench} />
             <MiniTile label="Out of Service" count={stats?.vehicles?.out_of_service ?? 0} tone="rose"    icon={XCircle} />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
             {(stats?.maintenance?.overdue ?? 0) > 0 && (
               <AlertTile
                 tone="rose" icon={Clock} title="Overdue maintenance"
@@ -784,18 +782,18 @@ export default function CarHirePage() {
           </div>
 
           <div className="card !p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <div className="grid h-7 w-7 place-items-center rounded-lg bg-amber-50 text-amber-600 ring-1 ring-amber-100">
+            <div className="flex items-center justify-between mb-4 gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-amber-50 text-amber-600 ring-1 ring-amber-100">
                   <AlertTriangle className="h-3.5 w-3.5" />
                 </div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
                   Vehicles Needing Attention
                 </div>
               </div>
               <button
                 onClick={() => setTab('vehicles')}
-                className="text-[11px] text-sky-600 font-semibold hover:text-sky-700 inline-flex items-center gap-1"
+                className="text-[11px] text-sky-600 font-semibold hover:text-sky-700 inline-flex items-center gap-1 shrink-0"
               >
                 View all <ChevronRight className="h-3 w-3" />
               </button>
@@ -836,7 +834,7 @@ export default function CarHirePage() {
                         <Car className="h-4 w-4" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="text-[12px] font-semibold text-slate-800">
+                        <div className="text-[12px] font-semibold text-slate-800 truncate">
                           {v.plate_no} · {v.make} {v.model}
                         </div>
                         <div className="text-[10px] text-slate-500 flex items-center gap-2 flex-wrap mt-0.5">
@@ -894,7 +892,7 @@ export default function CarHirePage() {
 
           {showFilters && (
             <div className="card !p-3 -mt-2">
-              <div className="grid sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="label">Status</label>
                   <select className="input" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -954,7 +952,7 @@ export default function CarHirePage() {
           />
 
           {showFilters && (
-            <div className="card !p-3 -mt-2 grid sm:grid-cols-2 gap-3">
+            <div className="card !p-3 -mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="label">Vehicle</label>
                 <select
@@ -978,7 +976,8 @@ export default function CarHirePage() {
             </div>
           )}
 
-          <div className="card overflow-hidden !p-0">
+          {/* DESKTOP TABLE */}
+          <div className="hidden md:block card overflow-hidden !p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-[12px]">
                 <thead>
@@ -1026,7 +1025,7 @@ export default function CarHirePage() {
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">
+                      <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap tabular-nums">
                         {fmtMoney(b.total)}
                       </td>
                       <td className="px-2 py-2.5 text-right">
@@ -1072,6 +1071,108 @@ export default function CarHirePage() {
               </table>
             </div>
           </div>
+
+          {/* MOBILE CARD LIST */}
+          <div className="md:hidden space-y-3">
+            {filteredBookings.map((b) => (
+              <div key={b.id} className="card !p-0 overflow-hidden">
+                <div className="p-3.5">
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-[11px] text-slate-700 truncate">{b.booking_no}</div>
+                      <div className="text-[13px] font-bold text-slate-900 truncate mt-0.5">
+                        {b.customer_name ?? b.user?.full_name ?? '—'}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {b.vehicle?.plate_no ?? '—'} · {b.vehicle?.make} {b.vehicle?.model}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <StatusPill map={BOOKING_STATUS} value={b.status} />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px] mt-2">
+                    <div>
+                      <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Period</div>
+                      <div className="text-slate-700">{fmtDate(b.start_datetime)}</div>
+                      <div className="text-slate-500">→ {fmtDate(b.end_datetime)}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Total</div>
+                      <div className="text-[14px] font-bold text-slate-800 tabular-nums">{fmtMoney(b.total)}</div>
+                    </div>
+                  </div>
+
+                  {b.with_driver && (
+                    <div className="mt-2 text-[11px] text-sky-600 font-semibold truncate">
+                      🚗 {b.driver_name || b.driver?.full_name || 'Driver TBD'}
+                    </div>
+                  )}
+                </div>
+
+                {canManage && (
+                  <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                    {b.status !== 'confirmed' && b.status !== 'completed' && b.status !== 'cancelled' && (
+                      <button
+                        onClick={() => updateBookingStatus(b, 'confirmed')}
+                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-emerald-600 active:bg-emerald-700 transition"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Confirm
+                      </button>
+                    )}
+                    {b.status === 'confirmed' && (
+                      <button
+                        onClick={() => updateBookingStatus(b, 'ongoing')}
+                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-sky-600 active:bg-sky-700 transition"
+                      >
+                        <Clock className="h-3.5 w-3.5" /> Start
+                      </button>
+                    )}
+                    {b.status === 'ongoing' && (
+                      <button
+                        onClick={() => updateBookingStatus(b, 'completed')}
+                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-emerald-600 active:bg-emerald-700 transition"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Complete
+                      </button>
+                    )}
+                    <KebabMenu>
+                      {(close) => (
+                        <>
+                          {b.status !== 'confirmed' && b.status !== 'completed' && b.status !== 'cancelled' && (
+                            <MenuItem icon={CheckCircle2} label="Confirm" tone="success"
+                              onClick={() => { close(); updateBookingStatus(b, 'confirmed'); }} />
+                          )}
+                          {b.status === 'confirmed' && (
+                            <MenuItem icon={Clock} label="Mark ongoing" tone="default"
+                              onClick={() => { close(); updateBookingStatus(b, 'ongoing'); }} />
+                          )}
+                          {b.status === 'ongoing' && (
+                            <MenuItem icon={CheckCircle2} label="Complete" tone="success"
+                              onClick={() => { close(); updateBookingStatus(b, 'completed'); }} />
+                          )}
+                          {b.status !== 'cancelled' && b.status !== 'completed' && (
+                            <>
+                              <MenuSeparator />
+                              <MenuItem icon={XCircle} label="Cancel" tone="danger"
+                                onClick={() => { close(); updateBookingStatus(b, 'cancelled'); }} />
+                            </>
+                          )}
+                        </>
+                      )}
+                    </KebabMenu>
+                  </div>
+                )}
+              </div>
+            ))}
+            {!filteredBookings.length && !loading && (
+              <div className="card py-14 text-center text-slate-400">
+                <ClipboardList className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+                <div className="text-[12px] font-semibold text-slate-600">No bookings found.</div>
+              </div>
+            )}
+          </div>
         </>
       )}
 
@@ -1090,7 +1191,7 @@ export default function CarHirePage() {
           />
 
           {showFilters && (
-            <div className="card !p-3 -mt-2 grid sm:grid-cols-2 gap-3">
+            <div className="card !p-3 -mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="label">Vehicle</label>
                 <select
@@ -1115,7 +1216,8 @@ export default function CarHirePage() {
             </div>
           )}
 
-          <div className="card overflow-hidden !p-0">
+          {/* DESKTOP TABLE */}
+          <div className="hidden md:block card overflow-hidden !p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-[12px]">
                 <thead>
@@ -1155,7 +1257,7 @@ export default function CarHirePage() {
                       <td className="px-3 py-2.5">
                         <MaintenanceStatusPill status={m.status} priority={m.priority} />
                       </td>
-                      <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">
+                      <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap tabular-nums">
                         {fmtMoney(m.cost)}
                       </td>
                       <td className="px-2 py-2.5 text-right">
@@ -1211,6 +1313,105 @@ export default function CarHirePage() {
               </table>
             </div>
           </div>
+
+          {/* MOBILE CARD LIST */}
+          <div className="md:hidden space-y-3">
+            {filteredMaintenance.map((m) => (
+              <div key={m.id} className="card !p-0 overflow-hidden">
+                <div className="p-3.5">
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold text-slate-900 truncate">{m.title}</div>
+                      {m.description && (
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">{m.description}</div>
+                      )}
+                      <div className="text-[11px] text-slate-700 mt-1">
+                        {m.vehicle?.plate_no ?? '—'} ·{' '}
+                        <span className="text-slate-600">{titleCase(m.type)}</span>
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      <MaintenanceStatusPill status={m.status} priority={m.priority} />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px] mt-2">
+                    <div>
+                      <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Scheduled</div>
+                      <div className="text-slate-700">{fmtDate(m.scheduled_date)}</div>
+                      {m.completed_date && (
+                        <div className="text-[10px] text-emerald-600">Done {fmtDate(m.completed_date)}</div>
+                      )}
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Cost</div>
+                      <div className="text-[14px] font-bold text-slate-800 tabular-nums">{fmtMoney(m.cost)}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                  {m.status !== 'completed' && (
+                    <button
+                      onClick={async () => {
+                        try {
+                          await api.patch(`/vehicle-maintenance/${m.id}`, { status: 'completed' });
+                          toast.success('Marked completed');
+                          await load();
+                        } catch (e) { toast.error(getErr(e)); }
+                      }}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-emerald-600 active:bg-emerald-700 transition"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Complete
+                    </button>
+                  )}
+                  <KebabMenu>
+                    {(close) => (
+                      <>
+                        {m.status !== 'completed' && (
+                          <MenuItem icon={CheckCircle2} label="Mark completed" tone="success"
+                            onClick={async () => {
+                              close();
+                              try {
+                                await api.patch(`/vehicle-maintenance/${m.id}`, { status: 'completed' });
+                                toast.success('Marked completed');
+                                await load();
+                              } catch (e) { toast.error(getErr(e)); }
+                            }} />
+                        )}
+                        <MenuItem icon={Pencil} label="Edit"
+                          onClick={() => {
+                            close();
+                            setEditingMaintenance({
+                              ...m,
+                              completed_date: m.completed_date ?? '',
+                              mileage_at_service: m.mileage_at_service ?? '',
+                              vendor: m.vendor ?? '',
+                              reference: m.reference ?? '',
+                              notes: m.notes ?? '',
+                              set_vehicle_maintenance: false,
+                            });
+                          }} />
+                        {m.status !== 'completed' && (
+                          <>
+                            <MenuSeparator />
+                            <MenuItem icon={Trash2} label="Delete" tone="danger"
+                              onClick={() => { close(); requestDeleteMaintenance(m); }} />
+                          </>
+                        )}
+                      </>
+                    )}
+                  </KebabMenu>
+                </div>
+              </div>
+            ))}
+            {!filteredMaintenance.length && !loading && (
+              <div className="card py-14 text-center text-slate-400">
+                <Wrench className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+                <div className="text-[12px] font-semibold text-slate-600">No maintenance records.</div>
+              </div>
+            )}
+          </div>
         </>
       )}
 
@@ -1229,7 +1430,7 @@ export default function CarHirePage() {
           />
 
           {showFilters && (
-            <div className="card !p-3 -mt-2 grid sm:grid-cols-2 gap-3">
+            <div className="card !p-3 -mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="label">Vehicle</label>
                 <select
@@ -1268,8 +1469,8 @@ export default function CarHirePage() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2 flex-wrap">
-                      <div>
-                        <div className="text-[13px] font-bold text-slate-800">{i.title}</div>
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-slate-800 truncate">{i.title}</div>
                         <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
                           <span className="inline-flex items-center gap-1">
                             <Car className="h-3 w-3" /> {i.vehicle?.plate_no}
@@ -1309,7 +1510,7 @@ export default function CarHirePage() {
                         {i.booking && <span>Booking {i.booking.booking_no}</span>}
                       </div>
                       {canManage && (
-                        <div className="flex gap-2">
+                        <div className="flex gap-2 flex-wrap">
                           {i.status !== 'resolved' && i.status !== 'dismissed' && (
                             <button
                               onClick={() => setEditingIssue({
@@ -1370,7 +1571,7 @@ export default function CarHirePage() {
 
           {showFilters && (
             <div className="card !p-3 -mt-2">
-              <div className="grid sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="label">Vehicle</label>
                   <select
@@ -1405,14 +1606,14 @@ export default function CarHirePage() {
                       <Activity className="h-3.5 w-3.5" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-[12px] font-semibold text-slate-800">{l.summary}</div>
+                      <div className="text-[12px] font-semibold text-slate-800 truncate">{l.summary}</div>
                       <div className="text-[10px] text-slate-500 flex items-center gap-2 flex-wrap mt-0.5">
                         {l.vehicle && <span>{l.vehicle.plate_no}</span>}
                         {l.user && <span>· {l.user.full_name}</span>}
                         <span>· {titleCase(l.event)}</span>
                       </div>
                     </div>
-                    <div className="text-[10px] text-slate-400 whitespace-nowrap">
+                    <div className="text-[10px] text-slate-400 whitespace-nowrap shrink-0">
                       {fmtDateTime(l.created_at)}
                     </div>
                   </div>
@@ -1434,7 +1635,7 @@ export default function CarHirePage() {
       >
         {editingVehicle && (
           <div className="space-y-4">
-            <div className="grid sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="label">Plate No. <span className="text-red-500">*</span></label>
                 <input className="input uppercase" value={editingVehicle.plate_no}
@@ -1456,7 +1657,7 @@ export default function CarHirePage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
                 <label className="label">Make <span className="text-red-500">*</span></label>
                 <input className="input" placeholder="Toyota"
@@ -1471,7 +1672,7 @@ export default function CarHirePage() {
               </div>
               <div>
                 <label className="label">Year</label>
-                <input type="number" className="input"
+                <input type="number" className="input tabular-nums"
                   value={editingVehicle.year}
                   onChange={(e) => setEditingVehicle({ ...editingVehicle, year: Number(e.target.value) })} />
               </div>
@@ -1482,22 +1683,22 @@ export default function CarHirePage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
                 <label className="label">Seats</label>
-                <input type="number" min={1} className="input"
+                <input type="number" min={1} className="input tabular-nums"
                   value={editingVehicle.seats}
                   onChange={(e) => setEditingVehicle({ ...editingVehicle, seats: Number(e.target.value) })} />
               </div>
               <div>
                 <label className="label">Daily Rate <span className="text-red-500">*</span></label>
-                <input type="number" min={0} className="input"
+                <input type="number" min={0} className="input tabular-nums"
                   value={editingVehicle.daily_rate}
                   onChange={(e) => setEditingVehicle({ ...editingVehicle, daily_rate: Number(e.target.value) })} />
               </div>
               <div>
-                <label className="label">Current Mileage (km)</label>
-                <input type="number" min={0} className="input"
+                <label className="label">Mileage (km)</label>
+                <input type="number" min={0} className="input tabular-nums"
                   value={editingVehicle.current_mileage}
                   onChange={(e) => setEditingVehicle({ ...editingVehicle, current_mileage: Number(e.target.value) })} />
               </div>
@@ -1514,7 +1715,7 @@ export default function CarHirePage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
                 <label className="label">Next Service Due</label>
                 <input type="date" className="input"
@@ -1523,7 +1724,7 @@ export default function CarHirePage() {
               </div>
               <div>
                 <label className="label">Next Service Mileage</label>
-                <input type="number" min={0} className="input"
+                <input type="number" min={0} className="input tabular-nums"
                   value={editingVehicle.next_service_mileage}
                   onChange={(e) => setEditingVehicle({ ...editingVehicle, next_service_mileage: e.target.value })} />
               </div>
@@ -1572,9 +1773,9 @@ export default function CarHirePage() {
                 onChange={(e) => setEditingVehicle({ ...editingVehicle, notes: e.target.value })} />
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditingVehicle(null)} className="btn-outline">Cancel</button>
-              <button onClick={saveVehicle} disabled={loading} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditingVehicle(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
+              <button onClick={saveVehicle} disabled={loading} className="btn-primary w-full sm:w-auto">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : editingVehicle.id ? 'Save Changes' : 'Add Vehicle'}
               </button>
             </div>
@@ -1649,14 +1850,14 @@ export default function CarHirePage() {
                 className="rounded-xl bg-rose-50 ring-1 ring-rose-100 p-3 text-left hover:bg-rose-100 transition"
               >
                 <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700">Open Issues</div>
-                <div className="text-[18px] font-extrabold text-rose-800 mt-1">{viewingVehicle.open_issues_count ?? 0}</div>
+                <div className="text-[18px] font-extrabold text-rose-800 mt-1 tabular-nums">{viewingVehicle.open_issues_count ?? 0}</div>
               </button>
               <button
                 onClick={() => { setTab('maintenance'); setVehicleFilter(viewingVehicle.id); setViewingVehicle(null); }}
                 className="rounded-xl bg-amber-50 ring-1 ring-amber-100 p-3 text-left hover:bg-amber-100 transition"
               >
                 <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">Upcoming Jobs</div>
-                <div className="text-[18px] font-extrabold text-amber-800 mt-1">{viewingVehicle.upcoming_maintenance ?? 0}</div>
+                <div className="text-[18px] font-extrabold text-amber-800 mt-1 tabular-nums">{viewingVehicle.upcoming_maintenance ?? 0}</div>
               </button>
             </div>
 
@@ -1667,7 +1868,7 @@ export default function CarHirePage() {
             )}
 
             {canManage && (
-              <div className="flex justify-between gap-2 pt-4 border-t border-slate-100">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2 pt-4 border-t border-slate-100">
                 <div className="flex gap-2">
                   <button onClick={() => { openNewMaintenance(viewingVehicle.id); setViewingVehicle(null); }} className="btn-outline btn-sm">
                     <Wrench className="h-3.5 w-3.5" /> Schedule
@@ -1677,7 +1878,7 @@ export default function CarHirePage() {
                   </button>
                 </div>
                 <div className="flex gap-2">
-                  <button onClick={() => { openEditVehicle(viewingVehicle); setViewingVehicle(null); }} className="btn-primary">
+                  <button onClick={() => { openEditVehicle(viewingVehicle); setViewingVehicle(null); }} className="btn-primary w-full sm:w-auto">
                     <Pencil className="h-4 w-4" /> Edit
                   </button>
                 </div>
@@ -1688,7 +1889,7 @@ export default function CarHirePage() {
       </Modal>
 
       {/* ══════════════════════════════════════════════════════════════
-         BOOKING MODAL — typed customer & driver
+         BOOKING MODAL
          ══════════════════════════════════════════════════════════════ */}
       <Modal
         open={!!creatingBooking}
@@ -1698,7 +1899,7 @@ export default function CarHirePage() {
       >
         {creatingBooking && (
           <div className="space-y-4">
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="label">Vehicle <span className="text-red-500">*</span></label>
                 <select className="input"
@@ -1733,7 +1934,7 @@ export default function CarHirePage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="label">Start <span className="text-red-500">*</span></label>
                 <input type="datetime-local" className="input"
@@ -1748,7 +1949,7 @@ export default function CarHirePage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="label">Pickup Location <span className="text-red-500">*</span></label>
                 <input className="input"
@@ -1771,7 +1972,7 @@ export default function CarHirePage() {
                   with_driver: e.target.checked,
                   driver_name: e.target.checked ? creatingBooking.driver_name : '',
                 })}
-                className="h-4 w-4 rounded border-slate-300" />
+                className="h-4 w-4 rounded border-slate-300 shrink-0" />
               <span className="text-[12px] font-semibold text-slate-700">
                 Include a driver <span className="text-slate-500 font-normal">(+MWK 2,500 / day)</span>
               </span>
@@ -1814,9 +2015,9 @@ export default function CarHirePage() {
                 onChange={(e) => setCreatingBooking({ ...creatingBooking, notes: e.target.value })} />
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setCreatingBooking(null)} className="btn-outline">Cancel</button>
-              <button onClick={saveBooking} disabled={loading} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setCreatingBooking(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
+              <button onClick={saveBooking} disabled={loading} className="btn-primary w-full sm:w-auto">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Create Booking'}
               </button>
             </div>
@@ -1835,7 +2036,7 @@ export default function CarHirePage() {
       >
         {editingMaintenance && (
           <div className="space-y-4">
-            <div className="grid sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="label">Vehicle <span className="text-red-500">*</span></label>
                 <select className="input"
@@ -1883,7 +2084,7 @@ export default function CarHirePage() {
                 onChange={(e) => setEditingMaintenance({ ...editingMaintenance, description: e.target.value })} />
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="label">Scheduled <span className="text-red-500">*</span></label>
                 <input type="date" className="input"
@@ -1909,22 +2110,22 @@ export default function CarHirePage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="label">Cost (MWK)</label>
-                <input type="number" min={0} className="input"
+                <input type="number" min={0} className="input tabular-nums"
                   value={editingMaintenance.cost}
                   onChange={(e) => setEditingMaintenance({ ...editingMaintenance, cost: e.target.value })} />
               </div>
               <div>
                 <label className="label">Mileage at Service</label>
-                <input type="number" min={0} className="input"
+                <input type="number" min={0} className="input tabular-nums"
                   value={editingMaintenance.mileage_at_service}
                   onChange={(e) => setEditingMaintenance({ ...editingMaintenance, mileage_at_service: e.target.value })} />
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="label">Vendor / Garage</label>
                 <input className="input"
@@ -1940,20 +2141,20 @@ export default function CarHirePage() {
             </div>
 
             {!editingMaintenance.id && (
-              <label className="flex items-center gap-3 cursor-pointer rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <label className="flex items-start gap-3 cursor-pointer rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <input type="checkbox"
                   checked={!!editingMaintenance.set_vehicle_maintenance}
                   onChange={(e) => setEditingMaintenance({ ...editingMaintenance, set_vehicle_maintenance: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-300" />
+                  className="h-4 w-4 rounded border-slate-300 mt-0.5 shrink-0" />
                 <span className="text-[12px] text-slate-700">
                   Mark vehicle as <strong>in maintenance</strong> — it won't be bookable until completed
                 </span>
               </label>
             )}
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditingMaintenance(null)} className="btn-outline">Cancel</button>
-              <button onClick={saveMaintenance} disabled={loading} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditingMaintenance(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
+              <button onClick={saveMaintenance} disabled={loading} className="btn-primary w-full sm:w-auto">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : editingMaintenance.id ? 'Save' : 'Schedule'}
               </button>
             </div>
@@ -2000,7 +2201,7 @@ export default function CarHirePage() {
                 onChange={(e) => setEditingIssue({ ...editingIssue, description: e.target.value })} />
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="label">Severity <span className="text-red-500">*</span></label>
                 <select className="input"
@@ -2026,7 +2227,7 @@ export default function CarHirePage() {
               ) : (
                 <div>
                   <label className="label">Mileage when reported</label>
-                  <input type="number" min={0} className="input"
+                  <input type="number" min={0} className="input tabular-nums"
                     value={editingIssue.mileage_when_reported}
                     onChange={(e) => setEditingIssue({ ...editingIssue, mileage_when_reported: e.target.value })} />
                 </div>
@@ -2037,7 +2238,7 @@ export default function CarHirePage() {
               <>
                 <div>
                   <label className="label">Repair Cost (MWK)</label>
-                  <input type="number" min={0} className="input"
+                  <input type="number" min={0} className="input tabular-nums"
                     value={editingIssue.repair_cost}
                     onChange={(e) => setEditingIssue({ ...editingIssue, repair_cost: e.target.value })} />
                 </div>
@@ -2050,9 +2251,9 @@ export default function CarHirePage() {
               </>
             )}
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditingIssue(null)} className="btn-outline">Cancel</button>
-              <button onClick={saveIssue} disabled={loading} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditingIssue(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
+              <button onClick={saveIssue} disabled={loading} className="btn-primary w-full sm:w-auto">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : editingIssue.id ? 'Save' : 'Report'}
               </button>
             </div>
@@ -2077,10 +2278,10 @@ export default function CarHirePage() {
               </div>
               <p className="text-sm text-slate-600 pt-1">{confirm.message}</p>
             </div>
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline">Cancel</button>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline w-full sm:w-auto">Cancel</button>
               <button onClick={runConfirm} disabled={confirmBusy}
-                className={confirm.variant === 'danger' ? 'btn-danger' : confirm.variant === 'success' ? 'btn-success' : 'btn-primary'}>
+                className={`w-full sm:w-auto ${confirm.variant === 'danger' ? 'btn-danger' : confirm.variant === 'success' ? 'btn-success' : 'btn-primary'}`}>
                 {confirmBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : confirm.confirmLabel}
               </button>
             </div>
@@ -2109,14 +2310,14 @@ function StatCard({ label, value, sub, icon: Icon, tone = 'sky' }: {
   return (
     <div className="card relative overflow-hidden !p-4">
       <div className={`absolute -right-4 -top-4 h-20 w-20 rounded-full bg-gradient-to-br ${t.gradient} opacity-[0.08]`} />
-      <div className="flex items-start justify-between relative">
-        <div className="min-w-0">
+      <div className="flex items-start justify-between relative gap-2">
+        <div className="min-w-0 flex-1">
           <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">{label}</div>
-          <div className="mt-1 text-2xl font-extrabold text-slate-900 truncate">{value}</div>
-          {sub && <div className="text-[11px] text-slate-500 mt-0.5 truncate">{sub}</div>}
+          <div className="mt-1 text-lg sm:text-xl lg:text-2xl font-extrabold text-slate-900 tabular-nums leading-tight break-words">{value}</div>
+          {sub && <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 leading-tight break-words">{sub}</div>}
         </div>
-        <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
-          <Icon className="h-5 w-5" />
+        <div className={`grid h-9 w-9 sm:h-10 sm:w-10 shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
+          <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
         </div>
       </div>
     </div>
@@ -2132,9 +2333,9 @@ function MiniTile({ label, count, tone, icon: Icon }: {
       <div className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white ${t.text} shadow-sm`}>
         <Icon className="h-4 w-4" />
       </div>
-      <div>
-        <div className="text-[10px] uppercase tracking-wider text-slate-600 font-bold">{label}</div>
-        <div className="text-[16px] font-extrabold text-slate-800">{count}</div>
+      <div className="min-w-0">
+        <div className="text-[10px] uppercase tracking-wider text-slate-600 font-bold truncate">{label}</div>
+        <div className="text-[15px] sm:text-[16px] font-extrabold text-slate-800 tabular-nums">{count}</div>
       </div>
     </div>
   );
@@ -2153,10 +2354,10 @@ function AlertTile({ tone, icon: Icon, title, value, sub, onClick }: {
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold truncate">{title}</div>
-          <div className="text-[15px] font-bold text-slate-800">{value}</div>
+          <div className="text-[14px] sm:text-[15px] font-bold text-slate-800 tabular-nums break-words">{value}</div>
           {sub && <div className="text-[10px] text-slate-500 truncate">{sub}</div>}
         </div>
-        <ChevronRight className="h-3.5 w-3.5 text-slate-300" />
+        <ChevronRight className="h-3.5 w-3.5 text-slate-300 shrink-0" />
       </div>
     </button>
   );
@@ -2172,8 +2373,8 @@ function FilterBar({ search, onSearch, placeholder, showFilters, onToggleFilters
 }) {
   return (
     <div className="card !p-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[220px]">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="relative flex-1 min-w-[180px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <input className="input pl-10 pr-10" placeholder={placeholder}
             value={search} onChange={(e) => onSearch(e.target.value)} />
@@ -2185,8 +2386,9 @@ function FilterBar({ search, onSearch, placeholder, showFilters, onToggleFilters
           )}
         </div>
         <button onClick={onToggleFilters}
-          className={`btn-outline ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}>
-          <Filter className="h-4 w-4" /> Filters
+          className={`btn-outline shrink-0 ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}>
+          <Filter className="h-4 w-4" />
+          <span className="hidden sm:inline">Filters</span>
           {hasActiveFilter && <span className="ml-1 h-2 w-2 rounded-full bg-sky-500" />}
         </button>
       </div>
@@ -2197,7 +2399,7 @@ function FilterBar({ search, onSearch, placeholder, showFilters, onToggleFilters
 function StatusPill({ map, value }: { map: Record<string, { label: string; cls: string }>; value: string }) {
   const cfg = map[value] ?? { label: value, cls: 'bg-slate-100 text-slate-600 ring-slate-200' };
   return (
-    <span className={`inline-flex items-center rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${cfg.cls}`}>
+    <span className={`inline-flex items-center rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${cfg.cls}`}>
       {cfg.label}
     </span>
   );
@@ -2213,7 +2415,7 @@ function MaintenanceStatusPill({ status, priority }: { status: string; priority:
   const cls = map[status] ?? map.scheduled;
   return (
     <div className="flex flex-col items-start gap-0.5">
-      <span className={`inline-flex items-center rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${cls}`}>
+      <span className={`inline-flex items-center rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${cls}`}>
         {titleCase(status)}
       </span>
       {(priority === 'high' || priority === 'urgent') && (
@@ -2235,7 +2437,7 @@ function IssueStatusPill({ status }: { status: string }) {
     dismissed: 'bg-slate-100 text-slate-600 ring-slate-200',
   };
   return (
-    <span className={`inline-flex items-center rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${map[status] ?? map.open}`}>
+    <span className={`inline-flex items-center rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${map[status] ?? map.open}`}>
       {titleCase(status)}
     </span>
   );
@@ -2243,18 +2445,18 @@ function IssueStatusPill({ status }: { status: string }) {
 
 function DetailTile({ label, value }: { label: string; value: any }) {
   return (
-    <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+    <div className="rounded-lg bg-slate-50 px-2.5 py-2 min-w-0">
       <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">{label}</div>
-      <div className="text-[13px] font-bold mt-0.5 text-slate-800 truncate">{value}</div>
+      <div className="text-[12px] sm:text-[13px] font-bold mt-0.5 text-slate-800 tabular-nums break-words">{value}</div>
     </div>
   );
 }
 
 function DetailRow({ label, value, tone, mono }: { label: string; value: string; tone?: 'danger' | 'warning'; mono?: boolean }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</span>
-      <span className={`text-[12px] text-right ${
+    <div className="flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5">
+      <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-500 shrink-0">{label}</span>
+      <span className={`text-[11px] sm:text-[12px] text-right break-words ${
         tone === 'danger' ? 'text-rose-600 font-semibold'
         : tone === 'warning' ? 'text-amber-600 font-semibold'
         : mono ? 'font-mono text-slate-700'
@@ -2290,7 +2492,7 @@ function VehicleCard({ vehicle, canManage, onView, onEdit, onDelete, onSchedule,
       }`} />
 
       <div className="flex items-start gap-3 pt-1">
-        <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl ring-1 ${
+        <div className={`grid h-11 w-11 sm:h-12 sm:w-12 shrink-0 place-items-center rounded-xl ring-1 ${
           v.status === 'available' ? 'bg-gradient-to-br from-sky-500 to-emerald-500 text-white ring-transparent shadow-md shadow-sky-500/20'
           : v.status === 'on_trip' ? 'bg-sky-100 text-sky-700 ring-sky-200'
           : v.status === 'maintenance' ? 'bg-amber-100 text-amber-700 ring-amber-200'
@@ -2327,17 +2529,17 @@ function VehicleCard({ vehicle, canManage, onView, onEdit, onDelete, onSchedule,
           </div>
 
           <div className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
-            <div>
+            <div className="min-w-0">
               <div className="text-slate-500 text-[9px] uppercase tracking-wider font-bold">Rate</div>
-              <div className="font-semibold text-emerald-700">{fmtMoney(v.daily_rate)}</div>
+              <div className="font-semibold text-emerald-700 tabular-nums truncate">{fmtMoney(v.daily_rate)}</div>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-slate-500 text-[9px] uppercase tracking-wider font-bold">Mileage</div>
-              <div className="font-semibold text-slate-700">{fmtNum(v.current_mileage)} km</div>
+              <div className="font-semibold text-slate-700 tabular-nums truncate">{fmtNum(v.current_mileage)} km</div>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-slate-500 text-[9px] uppercase tracking-wider font-bold">Seats</div>
-              <div className="font-semibold text-slate-700">{v.seats}</div>
+              <div className="font-semibold text-slate-700 tabular-nums">{v.seats}</div>
             </div>
           </div>
 
@@ -2377,8 +2579,9 @@ function VehicleCard({ vehicle, canManage, onView, onEdit, onDelete, onSchedule,
           )}
 
           {v.assigned_driver && (
-            <div className="mt-2 text-[11px] text-slate-500 flex items-center gap-1">
-              <Users className="h-3 w-3" /> Driver: <strong className="text-slate-700">{v.assigned_driver.full_name}</strong>
+            <div className="mt-2 text-[11px] text-slate-500 flex items-center gap-1 truncate">
+              <Users className="h-3 w-3 shrink-0" />
+              <span className="truncate">Driver: <strong className="text-slate-700">{v.assigned_driver.full_name}</strong></span>
             </div>
           )}
         </div>
@@ -2446,7 +2649,7 @@ function KebabMenu({ children, estimatedHeight = 300 }: {
   return (
     <>
       <button ref={btnRef} onClick={toggle}
-        className={`grid place-items-center h-8 w-8 rounded-lg transition ${
+        className={`grid place-items-center h-8 w-8 rounded-lg transition shrink-0 ${
           open ? 'bg-sky-100 text-sky-700' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
         }`} aria-label="Actions">
         <MoreVertical className="h-4 w-4" />

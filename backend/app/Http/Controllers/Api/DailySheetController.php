@@ -8,14 +8,16 @@ use App\Models\DailySheetItem;
 use App\Models\InventoryItem;
 use App\Models\MenuItem;
 use App\Models\Outlet;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class DailySheetController extends Controller
 {
     /* ══════════════════════════════════════════════════════════════════
-       ROLE HIERARCHY (higher number = more senior)
+       ROLE HIERARCHY
        ══════════════════════════════════════════════════════════════════ */
     private const ROLE_LEVEL = [
         'customer' => 0,
@@ -34,7 +36,6 @@ class DailySheetController extends Controller
 
     private function isSeniorReviewer(string $role): bool
     {
-        /* COO / Admin override managers */
         return in_array($role, ['admin', 'coo']);
     }
 
@@ -61,8 +62,6 @@ class DailySheetController extends Controller
             $query->where('status', $request->string('status'));
         }
 
-        /* Manager can view everything at their level. COO can filter
-           only for escalated sheets. */
         if ($request->boolean('escalated_only')) {
             $query->whereNotNull('escalated_at');
         }
@@ -71,10 +70,8 @@ class DailySheetController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       OPENING / STORE / UPDATE / CLOSE / REOPEN / SHOW
-       (unchanged behaviour — same as previous version)
+       OPENING
        ══════════════════════════════════════════════════════════════════ */
-
     public function opening(Request $request)
     {
         $data = $request->validate([
@@ -119,6 +116,9 @@ class DailySheetController extends Controller
         ]);
     }
 
+    /* ══════════════════════════════════════════════════════════════════
+       STORE
+       ══════════════════════════════════════════════════════════════════ */
     public function store(Request $request)
     {
         $data = $request->validate([
@@ -205,6 +205,9 @@ class DailySheetController extends Controller
         });
     }
 
+    /* ══════════════════════════════════════════════════════════════════
+       UPDATE
+       ══════════════════════════════════════════════════════════════════ */
     public function update(Request $request, DailySheet $dailySheet)
     {
         if ($dailySheet->status !== 'open') {
@@ -290,6 +293,9 @@ class DailySheetController extends Controller
         });
     }
 
+    /* ══════════════════════════════════════════════════════════════════
+       CLOSE — submit for approval → notify managers + COO + admin
+       ══════════════════════════════════════════════════════════════════ */
     public function close(Request $request, DailySheet $dailySheet)
     {
         if ($dailySheet->status !== 'open') {
@@ -337,7 +343,7 @@ class DailySheetController extends Controller
             ], 422);
         }
 
-        return DB::transaction(function () use ($data, $dailySheet, $sheetItems) {
+        return DB::transaction(function () use ($data, $dailySheet, $sheetItems, $request) {
             foreach ($data['items'] as $line) {
                 $item = $sheetItems->get((int) $line['id']);
                 if (!$item) continue;
@@ -372,17 +378,38 @@ class DailySheetController extends Controller
             $dailySheet->load('items');
             $dailySheet->recalculate();
 
-            return $this->serializeSheet($dailySheet->fresh()->load($this->relations()));
+            $fresh = $dailySheet->fresh()->load($this->relations());
+
+            /* ★ Notify managers of this outlet + COO + admin */
+            try {
+                NotificationService::notifyManagersForOutlet(
+                    (int) $fresh->outlet_id,
+                    'sheet.submitted',
+                    'Daily sheet awaiting approval',
+                    sprintf(
+                        '%s · %s',
+                        $fresh->outlet?->name ?? 'Outlet',
+                        optional($fresh->sheet_date)->format('d M Y') ?? ''
+                    ),
+                    '/daily-sheets',
+                    ['sheet_id' => $fresh->id, 'outlet_id' => $fresh->outlet_id],
+                    $request->user()?->id
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Sheet submitted notification failed: ' . $e->getMessage());
+            }
+
+            return $this->serializeSheet($fresh);
         });
     }
 
+    /* ══════════════════════════════════════════════════════════════════
+       REOPEN
+       ══════════════════════════════════════════════════════════════════ */
     public function reopen(Request $request, DailySheet $dailySheet)
     {
         $user = $request->user();
 
-        /* Chef / Baker can reopen their own rejected sheet.
-           Manager can reopen any rejected sheet at their outlets.
-           COO / Admin can reopen any. */
         if (in_array($user->role, ['chef', 'baker'])) {
             if ($dailySheet->prepared_by !== $user->id) {
                 return response()->json(['error' => 'You can only reopen your own sheets.'], 403);
@@ -446,18 +473,7 @@ class DailySheetController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       APPROVAL CHAIN
-       ─────────────────────────────────────────────────────────────────
-       Hierarchy:
-         • Manager  — first reviewer at their level
-         • COO      — senior reviewer, can approve/reject anything
-         • Admin    — highest
-
-       Rules:
-         - Manager can review submitted sheets at their outlet
-         - COO / Admin can review any submitted sheet
-         - If a manager REJECTED, COO can OVERRIDE the rejection
-         - If a manager hasn't acted, COO can approve directly
+       CHECK
        ══════════════════════════════════════════════════════════════════ */
     public function check(Request $request, DailySheet $dailySheet)
     {
@@ -473,6 +489,9 @@ class DailySheetController extends Controller
         return $this->serializeSheet($dailySheet->fresh()->load($this->relations()));
     }
 
+    /* ══════════════════════════════════════════════════════════════════
+       REJECT → notify the preparer
+       ══════════════════════════════════════════════════════════════════ */
     public function reject(Request $request, DailySheet $dailySheet)
     {
         $user = $request->user();
@@ -496,9 +515,35 @@ class DailySheetController extends Controller
         $dailySheet->approved_at   = null;
         $dailySheet->save();
 
-        return $this->serializeSheet($dailySheet->fresh()->load($this->relations()));
+        $fresh = $dailySheet->fresh()->load($this->relations());
+
+        /* ★ Notify preparer */
+        try {
+            if ($fresh->prepared_by && (int) $fresh->prepared_by !== (int) $user->id) {
+                NotificationService::send(
+                    (int) $fresh->prepared_by,
+                    'sheet.rejected',
+                    'Daily sheet returned for changes',
+                    sprintf(
+                        '%s · %s — %s',
+                        $fresh->outlet?->name ?? 'Outlet',
+                        optional($fresh->sheet_date)->format('d M Y') ?? '',
+                        $data['manager_notes']
+                    ),
+                    '/daily-sheets',
+                    ['sheet_id' => $fresh->id, 'reason' => $data['manager_notes']]
+                );
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Sheet rejected notification failed: ' . $e->getMessage());
+        }
+
+        return $this->serializeSheet($fresh);
     }
 
+    /* ══════════════════════════════════════════════════════════════════
+       APPROVE → notify preparer
+       ══════════════════════════════════════════════════════════════════ */
     public function approve(Request $request, DailySheet $dailySheet)
     {
         $user = $request->user();
@@ -512,7 +557,6 @@ class DailySheetController extends Controller
             return response()->json(['error' => 'Close the day first before approving.'], 422);
         }
 
-        /* ★ COO/Admin approve overrides any prior rejection. */
         $isOverride = $this->isSeniorReviewer($user->role)
             && $dailySheet->status === 'rejected';
 
@@ -524,16 +568,38 @@ class DailySheetController extends Controller
             $dailySheet->checked_at = Carbon::now();
         }
         if ($isOverride) {
-            $dailySheet->overridden_by  = $user->id;
-            $dailySheet->overridden_at  = Carbon::now();
+            $dailySheet->overridden_by = $user->id;
+            $dailySheet->overridden_at = Carbon::now();
         }
         $dailySheet->save();
 
-        return $this->serializeSheet($dailySheet->fresh()->load($this->relations()));
+        $fresh = $dailySheet->fresh()->load($this->relations());
+
+        /* ★ Notify preparer */
+        try {
+            if ($fresh->prepared_by && (int) $fresh->prepared_by !== (int) $user->id) {
+                NotificationService::send(
+                    (int) $fresh->prepared_by,
+                    'sheet.approved',
+                    'Daily sheet approved',
+                    sprintf(
+                        '%s · %s',
+                        $fresh->outlet?->name ?? 'Outlet',
+                        optional($fresh->sheet_date)->format('d M Y') ?? ''
+                    ),
+                    '/daily-sheets',
+                    ['sheet_id' => $fresh->id]
+                );
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Sheet approved notification failed: ' . $e->getMessage());
+        }
+
+        return $this->serializeSheet($fresh);
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       ESCALATE — Chef / Baker sends a stuck rejected sheet to the COO
+       ESCALATE → notify COO / Admin
        ══════════════════════════════════════════════════════════════════ */
     public function escalate(Request $request, DailySheet $dailySheet)
     {
@@ -561,11 +627,34 @@ class DailySheetController extends Controller
         $dailySheet->escalation_reason = $data['reason'];
         $dailySheet->save();
 
-        return $this->serializeSheet($dailySheet->fresh()->load($this->relations()));
+        $fresh = $dailySheet->fresh()->load($this->relations());
+
+        /* ★ Notify COO + Admin */
+        try {
+            NotificationService::notifyRoles(
+                ['admin', 'coo'],
+                'sheet.escalated',
+                'Daily sheet escalated to COO',
+                sprintf(
+                    '%s escalated %s · %s — %s',
+                    $user->full_name,
+                    $fresh->outlet?->name ?? 'Outlet',
+                    optional($fresh->sheet_date)->format('d M Y') ?? '',
+                    $data['reason']
+                ),
+                '/daily-sheets',
+                ['sheet_id' => $fresh->id, 'escalated_by' => $user->id, 'reason' => $data['reason']],
+                $user->id
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Sheet escalated notification failed: ' . $e->getMessage());
+        }
+
+        return $this->serializeSheet($fresh);
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       OVERRIDE — COO / Admin overturns a manager's rejection
+       OVERRIDE
        ══════════════════════════════════════════════════════════════════ */
     public function override(Request $request, DailySheet $dailySheet)
     {
@@ -596,14 +685,39 @@ class DailySheetController extends Controller
             $dailySheet->approved_by = $user->id;
             $dailySheet->approved_at = Carbon::now();
         } else {
-            $dailySheet->approved_by = null;
-            $dailySheet->approved_at = null;
+            $dailySheet->approved_by   = null;
+            $dailySheet->approved_at   = null;
             $dailySheet->manager_notes = $data['notes'];
         }
 
         $dailySheet->save();
 
-        return $this->serializeSheet($dailySheet->fresh()->load($this->relations()));
+        $fresh = $dailySheet->fresh()->load($this->relations());
+
+        /* ★ Notify preparer of the override decision */
+        try {
+            if ($fresh->prepared_by && (int) $fresh->prepared_by !== (int) $user->id) {
+                NotificationService::send(
+                    (int) $fresh->prepared_by,
+                    $data['decision'] === 'approved' ? 'sheet.approved' : 'sheet.rejected',
+                    $data['decision'] === 'approved'
+                        ? 'Daily sheet approved (override)'
+                        : 'Daily sheet returned (override)',
+                    sprintf(
+                        '%s · %s — %s',
+                        $fresh->outlet?->name ?? 'Outlet',
+                        optional($fresh->sheet_date)->format('d M Y') ?? '',
+                        $data['notes']
+                    ),
+                    '/daily-sheets',
+                    ['sheet_id' => $fresh->id, 'override' => true]
+                );
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Sheet override notification failed: ' . $e->getMessage());
+        }
+
+        return $this->serializeSheet($fresh);
     }
 
     /* ══════════════════════════════════════════════════════════════════
@@ -671,12 +785,12 @@ class DailySheetController extends Controller
             'outlet' => $sheet->outlet
                 ? ['id' => $sheet->outlet->id, 'name' => $sheet->outlet->name]
                 : null,
-            'preparer'    => $this->userShape($sheet->preparer),
-            'checker'     => $this->userShape($sheet->checker),
-            'approver'    => $this->userShape($sheet->approver),
-            'escalator'   => $this->userShape($sheet->escalator),
-            'escalated_to'=> $this->userShape($sheet->escalatedTo),
-            'overrider'   => $this->userShape($sheet->overrider),
+            'preparer'     => $this->userShape($sheet->preparer),
+            'checker'      => $this->userShape($sheet->checker),
+            'approver'     => $this->userShape($sheet->approver),
+            'escalator'    => $this->userShape($sheet->escalator),
+            'escalated_to' => $this->userShape($sheet->escalatedTo),
+            'overrider'    => $this->userShape($sheet->overrider),
             'items' => $sheet->items->map(function (DailySheetItem $it) {
                 $inv = $it->inventoryItem;
                 return [

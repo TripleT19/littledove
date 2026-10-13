@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\AdminPasswordResetMail;
+use App\Mail\UserActivationMail;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -28,13 +31,6 @@ class UserController extends Controller
 
     /* ══════════════════════════════════════════════════════════════════
        LIST
-       ─────────────────────────────────────────────────────────────────
-       Supports:
-         ?group=staff        → admin, coo, manager, chef, baker, driver
-         ?group=customers    → customer only
-         ?role=chef          → exact role
-         ?active=1|0         → active flag
-         ?search=...         → name / email / username / phone
        ══════════════════════════════════════════════════════════════════ */
     public function index(Request $request)
     {
@@ -117,7 +113,7 @@ class UserController extends Controller
 
         $username = $this->generateUsername($data['full_name']);
 
-        return DB::transaction(function () use ($data, $method, $username, $request) {
+        return DB::transaction(function () use ($data, $method, $username) {
 
             /* ── Email activation flow ── */
             if ($method === 'email') {
@@ -139,13 +135,16 @@ class UserController extends Controller
                 ]);
 
                 $activationLink = $this->buildActivationLink($token);
-                Log::info("Activation link for {$user->email}: {$activationLink}");
+                $emailSent = $this->trySendActivationEmail($user, $activationLink);
 
                 return response()->json([
-                    'user'            => $this->serializeUser($user->load('outlet')),
-                    'delivery'        => 'email',
-                    'activation_link' => $activationLink,
-                    'message'         => 'Activation link generated.',
+                    'user'        => $this->serializeUser($user->load('outlet')),
+                    'delivery'    => 'email',
+                    'email_sent'  => $emailSent,
+                    'message'     => $emailSent
+                        ? "Account created. An activation email has been sent to {$user->email}."
+                        : "Account created, but the activation email couldn't be sent. "
+                          . "Use 'Resend activation' from the user's menu to try again.",
                 ], 201);
             }
 
@@ -167,13 +166,14 @@ class UserController extends Controller
                 'user'             => $this->serializeUser($user->load('outlet')),
                 'delivery'         => 'default_password',
                 'initial_password' => self::DEFAULT_PASSWORD,
-                'message'          => 'Account created with default password. User must change it on first login.',
+                'message'          => 'Account created with default password. '
+                                    . 'Share it securely — the user must change it on first login.',
             ], 201);
         });
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       UPDATE — admin can edit everything except forcing password change
+       UPDATE
        ══════════════════════════════════════════════════════════════════ */
     public function update(Request $request, User $user)
     {
@@ -199,7 +199,6 @@ class UserController extends Controller
 
         $finalRole = $data['role'] ?? $user->role;
 
-        /* Customers never have an outlet */
         if ($finalRole === 'customer') {
             $data['outlet_id'] = null;
         }
@@ -208,7 +207,6 @@ class UserController extends Controller
             ? $data['outlet_id']
             : $user->outlet_id;
 
-        /* Chef / Baker / Driver must have an outlet */
         if (in_array($finalRole, self::ROLES_REQUIRING_OUTLET) && empty($finalOutlet)) {
             return response()->json([
                 'error' => 'This role must be assigned to an outlet.',
@@ -219,7 +217,6 @@ class UserController extends Controller
             $data['username'] = strtolower($data['username']);
         }
 
-        /* Hash password only if non-empty */
         if (!empty($data['password'])) {
             $data['password'] = Hash::make($data['password']);
             $data['password_changed_at'] = now();
@@ -234,7 +231,7 @@ class UserController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       DESTROY — cannot delete yourself
+       DESTROY
        ══════════════════════════════════════════════════════════════════ */
     public function destroy(Request $request, User $user)
     {
@@ -251,11 +248,12 @@ class UserController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       RESET PASSWORD
+       RESET PASSWORD (admin-initiated)
        ─────────────────────────────────────────────────────────────────
-       Admin can reset any user's password. Sets a temporary password
-       and forces a change on next login.
-       Body: { password?: string }  (defaults to "littledove")
+       Emails the temporary password to the user. Returns the plain-text
+       password in the response ONLY if the email could not be sent
+       (no email on file, or mail delivery failed) so the admin has a
+       manual fallback.
        ══════════════════════════════════════════════════════════════════ */
     public function resetPassword(Request $request, User $user)
     {
@@ -274,14 +272,32 @@ class UserController extends Controller
         /* Revoke all sessions */
         $user->tokens()->delete();
 
+        /* Try to email the temporary password */
+        $emailSent = false;
+        if (!empty($user->email)) {
+            try {
+                Mail::to($user->email)->send(
+                    new AdminPasswordResetMail($user->full_name, $newPassword)
+                );
+                $emailSent = true;
+            } catch (\Throwable $e) {
+                Log::error("Admin password reset mail failed for {$user->email}: {$e->getMessage()}");
+            }
+        }
+
         return response()->json([
-            'message'            => 'Password has been reset. The user will be asked to change it on next login.',
-            'temporary_password' => $newPassword,
+            'message' => $emailSent
+                ? "Password reset. A temporary password has been emailed to {$user->email}."
+                : 'Password reset. No email on file or delivery failed — share the temporary '
+                  . 'password with the user over a secure channel.',
+            'email_sent'         => $emailSent,
+            /* Only expose the plain password when the email couldn't be sent */
+            'temporary_password' => $emailSent ? null : $newPassword,
         ]);
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       SEND ACTIVATION LINK — re-send / generate a fresh activation link
+       SEND ACTIVATION — generate a fresh link and email it
        ══════════════════════════════════════════════════════════════════ */
     public function sendActivation(Request $request, User $user)
     {
@@ -305,17 +321,47 @@ class UserController extends Controller
         ]);
 
         $activationLink = $this->buildActivationLink($token);
-        Log::info("Re-sent activation link for {$user->email}: {$activationLink}");
+
+        try {
+            Mail::to($user->email)->send(
+                new UserActivationMail($user->full_name, $activationLink, 7)
+            );
+        } catch (\Throwable $e) {
+            Log::error("Activation mail failed for {$user->email}: {$e->getMessage()}");
+            return response()->json([
+                'error' => 'Failed to send the activation email. Please try again.',
+            ], 500);
+        }
 
         return response()->json([
-            'message'         => 'Activation link generated.',
-            'activation_link' => $activationLink,
+            'message'    => "Activation link sent to {$user->email}.",
+            'email_sent' => true,
         ]);
     }
 
     /* ══════════════════════════════════════════════════════════════════
        HELPERS
        ══════════════════════════════════════════════════════════════════ */
+
+    /**
+     * Attempt to deliver the activation email. Returns true on success,
+     * false if there's no email on file or the mail transport throws.
+     */
+    private function trySendActivationEmail(User $user, string $activationLink): bool
+    {
+        if (empty($user->email)) {
+            return false;
+        }
+        try {
+            Mail::to($user->email)->send(
+                new UserActivationMail($user->full_name, $activationLink, 7)
+            );
+            return true;
+        } catch (\Throwable $e) {
+            Log::error("Activation mail failed for {$user->email}: {$e->getMessage()}");
+            return false;
+        }
+    }
 
     /**
      * Generate a unique username from a full name.

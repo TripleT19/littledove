@@ -6,11 +6,12 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { api } from '@/lib/api';
 import { getUser, logout, User, Role } from '@/lib/auth';
+import { NotificationBell } from '@/components/NotificationBell';
 import {
   LayoutDashboard, ClipboardList, ShoppingBag, UtensilsCrossed,
   Home, Car, BookOpen, Package, Users, BarChart3, LogOut,
   Menu as MenuIcon, UserCircle, X, ChevronsLeft, ChevronsRight,
-  ShieldCheck, Crown, UserCog, Receipt, Wallet,
+  ShieldCheck, Crown, UserCog, Receipt, Wallet, Bell,
 } from 'lucide-react';
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -24,49 +25,51 @@ type NavItem = {
 };
 
 const ALL: NavItem[] = [
-  { href: '/dashboard',     label: 'Dashboard',    icon: LayoutDashboard },
-  { href: '/daily-sheets',  label: 'Daily Sheets', icon: ClipboardList },
-  { href: '/orders',        label: 'Orders',       icon: ShoppingBag },
-  { href: '/subscriptions', label: 'Meal Plans',   icon: UtensilsCrossed },
-  { href: '/invoices',      label: 'Invoices',     icon: Receipt },
-  { href: '/hostels',       label: 'Hostels',      icon: Home },
-  { href: '/car-hire',      label: 'Car Hire',     icon: Car },
-  { href: '/menu',          label: 'Menu',         icon: BookOpen },
-  { href: '/inventory',     label: 'Inventory',    icon: Package },
-  { href: '/expenses',      label: 'Expenses',     icon: Wallet },
-  { href: '/reports',       label: 'Reports',      icon: BarChart3 },
-  { href: '/users',         label: 'Users',        icon: Users, badge: 'admin' },
-  { href: '/profile',       label: 'My Profile',   icon: UserCircle },
+  { href: '/dashboard',     label: 'Dashboard',      icon: LayoutDashboard },
+  { href: '/daily-sheets',  label: 'Daily Sheets',   icon: ClipboardList },
+  { href: '/orders',        label: 'Orders',         icon: ShoppingBag },
+  { href: '/subscriptions', label: 'Meal Plans',     icon: UtensilsCrossed },
+  { href: '/invoices',      label: 'Invoices',       icon: Receipt },
+  { href: '/hostels',       label: 'Hostels',        icon: Home },
+  { href: '/car-hire',      label: 'Car Hire',       icon: Car },
+  { href: '/menu',          label: 'Menu',           icon: BookOpen },
+  { href: '/inventory',     label: 'Inventory',      icon: Package },
+  { href: '/expenses',      label: 'Expenses',       icon: Wallet },
+  { href: '/ledger',        label: 'Project Ledger', icon: BookOpen },
+  { href: '/reports',       label: 'Reports',        icon: BarChart3 },
+  { href: '/users',         label: 'Users',          icon: Users, badge: 'admin' },
+  { href: '/notifications', label: 'Notifications',  icon: Bell },
+  { href: '/profile',       label: 'My Profile',     icon: UserCircle },
 ];
 
 const NAV: Record<Role, string[]> = {
   admin: [
     '/dashboard', '/daily-sheets', '/orders', '/subscriptions', '/invoices',
-    '/hostels', '/car-hire', '/menu', '/inventory', '/expenses',
-    '/reports', '/users', '/profile',
+    '/hostels', '/car-hire', '/menu', '/inventory', '/expenses', '/ledger',
+    '/reports', '/users', '/notifications', '/profile',
   ],
   coo: [
     '/dashboard', '/daily-sheets', '/orders', '/subscriptions', '/invoices',
-    '/hostels', '/car-hire', '/menu', '/inventory', '/expenses',
-    '/reports', '/profile',
+    '/hostels', '/car-hire', '/menu', '/inventory', '/expenses', '/ledger',
+    '/reports', '/notifications', '/profile',
   ],
   manager: [
     '/dashboard', '/daily-sheets', '/orders', '/subscriptions', '/invoices',
-    '/hostels', '/car-hire', '/menu', '/inventory', '/expenses',
-    '/reports', '/profile',
+    '/hostels', '/car-hire', '/menu', '/inventory', '/expenses', '/ledger',
+    '/reports', '/notifications', '/profile',
   ],
   chef: [
     '/dashboard', '/daily-sheets', '/orders', '/inventory',
-    '/menu', '/profile',
+    '/menu', '/notifications', '/profile',
   ],
   baker: [
     '/dashboard', '/daily-sheets', '/orders', '/inventory',
-    '/menu', '/profile',
+    '/menu', '/notifications', '/profile',
   ],
-  driver: ['/dashboard', '/car-hire', '/profile'],
+  driver: ['/dashboard', '/car-hire', '/notifications', '/profile'],
   customer: [
     '/dashboard', '/subscriptions', '/orders', '/hostels',
-    '/car-hire', '/profile',
+    '/car-hire', '/notifications', '/profile',
   ],
 };
 
@@ -85,8 +88,10 @@ function pageTitle(pathname: string): string {
     '/menu':          'Menu Pricing',
     '/inventory':     'Inventory',
     '/expenses':      'Expenses',
+    '/ledger':        'Project Ledger',
     '/reports':       'Reports',
     '/users':         'Manage Users',
+    '/notifications': 'Notifications',
     '/profile':       'My Profile',
   };
   const key = Object.keys(map).find(
@@ -158,16 +163,25 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [mobileOpen, setMobileOpen] = useState(false);
   const [verifying, setVerifying] = useState(true);
 
-  /* ★ Hydration-safe page title.
-     Server renders the placeholder ("Dashboard"); client hydration matches
-     that placeholder; only after mount does the real title get applied. */
   const [title, setTitle] = useState<string>('Dashboard');
 
   useEffect(() => {
     setTitle(pageTitle(pathname));
   }, [pathname]);
 
-  /* Collapsible sidebar — persisted across refreshes */
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (mobileOpen) {
+      const prev = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => { document.body.style.overflow = prev; };
+    }
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
@@ -229,7 +243,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const SidebarInner = (
     <div className="flex flex-col h-full bg-white">
 
-      {/* ── Sidebar header with logo ── */}
+      {/* Sidebar header */}
       <div className={`shrink-0 flex items-center h-16 border-b border-slate-100 bg-white transition-all duration-300 ${
         collapsed ? 'justify-center px-2' : 'justify-between px-4'
       }`}>
@@ -267,14 +281,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         <button
           onClick={() => setMobileOpen(false)}
-          className="lg:hidden rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          className="lg:hidden rounded-lg p-2 -mr-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 active:bg-slate-200 transition-colors"
           aria-label="Close menu"
         >
-          <X className="h-4 w-4" />
+          <X className="h-5 w-5" />
         </button>
       </div>
 
-      {/* Collapsed-mode expand button */}
       {collapsed && (
         <button
           onClick={toggleCollapsed}
@@ -286,7 +299,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </button>
       )}
 
-      {/* ── Nav ── */}
+      {/* Nav */}
       <nav className="flex-1 overflow-y-auto overflow-x-hidden py-4 space-y-1 px-2">
         {!collapsed && (
           <div className="px-3 pb-2 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -310,7 +323,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   } ${
                     active
                       ? 'bg-gradient-to-r from-sky-500 to-emerald-500 text-white shadow-md shadow-sky-500/25'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-sky-700'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-sky-700 active:bg-slate-200'
                   }`}
                 >
                   <Icon
@@ -357,7 +370,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             ))}
       </nav>
 
-      {/* ── User footer ── */}
+      {/* User footer */}
       <div className="shrink-0 border-t border-slate-100 bg-white p-2.5">
         {user ? (
           <>
@@ -438,9 +451,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-slate-50">
 
-      {/* ═══════════════════════════════════════════════════════════════
-         DESKTOP SIDEBAR
-         ═══════════════════════════════════════════════════════════════ */}
+      {/* DESKTOP SIDEBAR */}
       <aside
         className={`hidden lg:flex h-full shrink-0 border-r border-slate-200 bg-white transition-[width] duration-300 ease-in-out ${
           collapsed ? 'w-[68px]' : 'w-64'
@@ -449,113 +460,37 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {SidebarInner}
       </aside>
 
-      {/* ═══════════════════════════════════════════════════════════════
-         MOBILE DRAWER
-         ═══════════════════════════════════════════════════════════════ */}
+      {/* MOBILE DRAWER */}
       {mobileOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex">
-          <div className="w-64 h-full shadow-2xl animate-fade-up bg-white">
-            <div className="flex flex-col h-full bg-white">
-              <div className="shrink-0 flex items-center justify-between h-16 px-4 border-b border-slate-100">
-                <Link href="/dashboard" onClick={() => setMobileOpen(false)} className="flex items-center gap-2.5 min-w-0">
-                  <Logo size={36} />
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold text-slate-900 leading-none">Little Dove</div>
-                    <div className="text-[9px] uppercase tracking-[0.18em] text-slate-400 mt-0.5 font-semibold">
-                      Multi-Service
-                    </div>
-                  </div>
-                </Link>
-                <button
-                  onClick={() => setMobileOpen(false)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                  aria-label="Close menu"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <nav className="flex-1 overflow-y-auto py-4 space-y-1 px-2">
-                <div className="px-3 pb-2 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Menu
-                </div>
-                {user && nav.map(({ href, label, icon: Icon, badge }) => {
-                  const active = pathname === href || pathname.startsWith(href + '/');
-                  return (
-                    <Link
-                      key={href}
-                      href={href}
-                      onClick={() => setMobileOpen(false)}
-                      className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
-                        active
-                          ? 'bg-gradient-to-r from-sky-500 to-emerald-500 text-white shadow-md shadow-sky-500/25'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-sky-700'
-                      }`}
-                    >
-                      <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-white' : 'text-slate-400 group-hover:text-sky-600'}`} />
-                      <span className="truncate flex-1">{label}</span>
-                      {badge && (
-                        <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
-                          active ? 'bg-white/20 text-white' : 'bg-red-50 text-red-600'
-                        }`}>
-                          {badge}
-                        </span>
-                      )}
-                    </Link>
-                  );
-                })}
-              </nav>
-
-              {user && (
-                <div className="shrink-0 border-t border-slate-100 bg-white p-3">
-                  <Link
-                    href="/profile"
-                    onClick={() => setMobileOpen(false)}
-                    className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-slate-50 transition"
-                  >
-                    <div className="h-9 w-9 shrink-0 grid place-items-center rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-bold text-sm shadow-sm">
-                      {user.full_name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold text-slate-800 truncate">{user.full_name}</div>
-                      <div className="mt-0.5"><RoleBadge role={user.role} /></div>
-                    </div>
-                  </Link>
-                  <button
-                    onClick={async () => {
-                      try { await api.post('/auth/logout'); } catch {}
-                      logout();
-                      router.replace('/login');
-                    }}
-                    className="mt-1 w-full flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-slate-600 hover:bg-red-50 hover:text-red-600 transition"
-                  >
-                    <LogOut className="h-4 w-4" />
-                    Sign out
-                  </button>
-                </div>
-              )}
-            </div>
+        <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true">
+          <div
+            className="w-[280px] max-w-[85vw] h-full shadow-2xl bg-white animate-slide-in-left"
+            style={{ animation: 'slideInLeft 220ms cubic-bezier(0.32, 0.72, 0, 1)' }}
+          >
+            {SidebarInner}
           </div>
           <div
-            className="flex-1 bg-slate-900/50 backdrop-blur-sm"
+            className="flex-1 bg-slate-900/50 backdrop-blur-sm animate-fade-in"
             onClick={() => setMobileOpen(false)}
+            aria-label="Close menu"
           />
         </div>
       )}
 
-      {/* ═══════════════════════════════════════════════════════════════
-         MAIN COLUMN
-         ═══════════════════════════════════════════════════════════════ */}
-      <div className="flex-1 flex flex-col min-w-0 h-full">
+      {/* MAIN COLUMN */}
+      <div className="flex-1 flex flex-col min-w-0 h-full relative">
 
-        {/* ── Top header ── */}
-        <header className="shrink-0 h-16 bg-white/80 backdrop-blur-md border-b border-slate-200 z-30">
-          <div className="flex items-center justify-between h-full px-4 lg:px-6">
+        {/* ★ Sticky header with NotificationBell */}
+        <header
+          className="shrink-0 sticky top-0 z-40 h-14 sm:h-16 bg-white/85 backdrop-blur-md border-b border-slate-200"
+          style={{ paddingTop: 'env(safe-area-inset-top)' }}
+        >
+          <div className="flex items-center justify-between h-full px-3 sm:px-4 lg:px-6">
 
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 onClick={() => setMobileOpen(true)}
-                className="lg:hidden rounded-lg p-2 text-slate-600 hover:bg-slate-100"
+                className="lg:hidden grid h-10 w-10 place-items-center rounded-xl text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition-colors -ml-1"
                 aria-label="Open menu"
               >
                 <MenuIcon className="h-5 w-5" />
@@ -563,19 +498,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
               <div className="min-w-0">
                 <div
-                  className="text-[15px] font-semibold text-slate-900 leading-tight truncate"
+                  className="text-[14px] sm:text-[15px] font-semibold text-slate-900 leading-tight truncate"
                   suppressHydrationWarning
                 >
                   {title}
                 </div>
-                <div className="text-[11px] text-slate-400 leading-tight hidden sm:block">
+                <div className="text-[10px] sm:text-[11px] text-slate-400 leading-tight hidden sm:block">
                   Little Dove · Multi-Service Management
                 </div>
               </div>
             </div>
 
             {user && (
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+                {/* ★ Notifications bell */}
+                <NotificationBell />
+
                 <div className="hidden sm:flex flex-col items-end">
                   <div className="text-xs font-semibold text-slate-800 truncate max-w-[160px]">
                     {user.full_name}
@@ -584,7 +522,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </div>
                 <Link
                   href="/profile"
-                  className="h-9 w-9 grid place-items-center rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-bold text-sm shadow-md shadow-sky-500/20 hover:scale-105 transition-transform"
+                  className="h-9 w-9 grid place-items-center rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-bold text-sm shadow-md shadow-sky-500/20 hover:scale-105 active:scale-95 transition-transform"
                   title="View profile"
                 >
                   {user.full_name.charAt(0).toUpperCase()}
@@ -594,9 +532,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </header>
 
-        {/* ── Scrollable content ── */}
+        {/* Scrollable content */}
         <main className="flex-1 overflow-y-auto relative">
-          <div className="p-5 lg:p-7">{children}</div>
+          <div
+            className="p-3 sm:p-5 lg:p-7"
+            style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1rem)' }}
+          >
+            {children}
+          </div>
 
           {verifying && !user && (
             <div className="absolute inset-0 z-10 grid place-items-center bg-slate-50/80 backdrop-blur-sm">
@@ -610,6 +553,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           )}
         </main>
       </div>
+
+      {/* ANIMATIONS */}
+      <style jsx global>{`
+        @keyframes slideInLeft {
+          from { transform: translateX(-100%); }
+          to   { transform: translateX(0); }
+        }
+        @keyframes fadeIn {
+          from { opacity: 0; }
+          to   { opacity: 1; }
+        }
+        .animate-slide-in-left { animation: slideInLeft 220ms cubic-bezier(0.32, 0.72, 0, 1); }
+        .animate-fade-in       { animation: fadeIn 180ms ease-out; }
+      `}</style>
     </div>
   );
 }

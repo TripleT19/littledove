@@ -15,7 +15,7 @@ import {
   MoreVertical, Filter, X, HelpCircle, CheckCircle2, XCircle,
   Clock, Printer, Receipt, Ban, Calendar, Hash, Wallet,
   DollarSign, Building2, Phone, MapPin, User as UserIcon,
-  CreditCard, CircleDot, Copy, Sparkles,
+  CreditCard, CircleDot, Copy, Sparkles, ChevronRight,
 } from 'lucide-react';
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -191,15 +191,9 @@ export default function InvoicesPage() {
     notes: 'Initial payment',
   });
 
-  /**
-   * Opens the create modal.
-   * If `source` is provided, everything is pre-filled from that invoice —
-   * the invoice number is regenerated and the date resets to today.
-   */
   const openCreateModal = (source?: Invoice) => {
     setDuplicatedFrom(source ?? null);
 
-    /* Build the items array — either from source or a single blank line */
     const items = source?.items?.length
       ? source.items.map((it) => ({
           description: it.description,
@@ -215,11 +209,9 @@ export default function InvoicesPage() {
       attention: source?.attention ?? '',
       address: source?.address ?? '',
       phone: source?.phone ?? '',
-      /* Always use today's date for a new invoice */
       invoice_date: new Date().toISOString().slice(0, 10),
       notes: source?.notes ?? '',
       items,
-      /* Payments are NEVER duplicated */
       record_initial_payment: false,
       initial_payment: emptyInitialPayment(),
     });
@@ -417,6 +409,42 @@ export default function InvoicesPage() {
     }
   };
 
+  /* Build the actions menu content once, reused by table + mobile card */
+  const renderActions = (inv: Invoice) => (close: () => void) => (
+    <>
+      <Link href={`/invoices/${inv.id}`} target="_blank" onClick={close}
+        className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+        <Printer className="h-4 w-4 shrink-0" />
+        <span className="flex-1 text-left">Open & Print</span>
+      </Link>
+
+      <MenuItem
+        icon={Copy}
+        label="Duplicate invoice"
+        onClick={() => { close(); openCreateModal(inv); }}
+      />
+
+      {inv.status !== 'cancelled' && Number(inv.balance) > 0 && (
+        <MenuItem icon={DollarSign} label="Record payment" tone="success"
+          onClick={() => { close(); openPaymentModal(inv); }} />
+      )}
+
+      {inv.status === 'issued' && (
+        <MenuItem icon={Ban} label="Cancel invoice" tone="danger"
+          onClick={() => { close(); requestCancel(inv); }} />
+      )}
+
+      {inv.status === 'cancelled' && (
+        <MenuItem icon={Clock} label="Reopen"
+          onClick={() => { close(); requestReopen(inv); }} />
+      )}
+
+      <MenuSeparator />
+      <MenuItem icon={Trash2} label="Delete" tone="danger"
+        onClick={() => { close(); requestDelete(inv); }} />
+    </>
+  );
+
   /* ══════════════════════════════════════════════════════════════════
      RENDER
      ══════════════════════════════════════════════════════════════════ */
@@ -429,31 +457,33 @@ export default function InvoicesPage() {
           <div className="flex gap-2 flex-wrap">
             <button onClick={load} disabled={loading} className="btn-outline">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             <button className="btn-accent" onClick={() => openCreateModal()}>
-              <Plus className="h-4 w-4" /> New Invoice
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">New Invoice</span>
+              <span className="sm:hidden">New</span>
             </button>
           </div>
         }
       />
 
-      {/* Stat strip */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 mb-4">
-        <StatCard label="Next Invoice #" value={nextNumber} icon={Receipt} tone="sky" sub="Auto-generated" />
-        <StatCard label="Total Billed"   value={money(stats.totalValue)} icon={FileText} tone="emerald" sub={`${stats.count} invoices`} />
-        <StatCard label="Collected"      value={money(stats.paidValue)}  icon={Wallet}   tone="emerald" sub={`${stats.paid} fully paid`} />
-        <StatCard label="Outstanding"    value={money(stats.outstanding)} icon={CircleDot} tone="amber" sub={`${stats.issued} issued`} />
+      {/* Stat strip — 2 columns on phone, 4 on xl */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 mb-4">
+        <StatCard label="Next #" value={nextNumber} icon={Receipt} tone="sky" sub="Auto-generated" compact />
+        <StatCard label="Total Billed" value={money(stats.totalValue)} icon={FileText} tone="emerald" sub={`${stats.count} invoices`} compact />
+        <StatCard label="Collected" value={money(stats.paidValue)} icon={Wallet} tone="emerald" sub={`${stats.paid} paid`} compact />
+        <StatCard label="Outstanding" value={money(stats.outstanding)} icon={CircleDot} tone="amber" sub={`${stats.issued} issued`} compact />
       </div>
 
       {/* Toolbar */}
       <div className="card mb-4 !p-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px]">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               className="input pl-10 pr-10"
-              placeholder="Search invoice #, bill-to, attention…"
+              placeholder="Search invoice #, client…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -467,9 +497,10 @@ export default function InvoicesPage() {
 
           <button
             onClick={() => setShowFilters((v) => !v)}
-            className={`btn-outline ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}
+            className={`btn-outline shrink-0 ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}
           >
-            <Filter className="h-4 w-4" /> Filters
+            <Filter className="h-4 w-4" />
+            <span className="hidden sm:inline">Filters</span>
             {statusFilter !== 'all' && <span className="ml-1 h-2 w-2 rounded-full bg-sky-500" />}
           </button>
         </div>
@@ -488,8 +519,10 @@ export default function InvoicesPage() {
         )}
       </div>
 
-      {/* Table */}
-      <div className="card overflow-hidden !p-0">
+      {/* ══════════════════════════════════════════════════════════════
+         DESKTOP TABLE
+         ══════════════════════════════════════════════════════════════ */}
+      <div className="hidden md:block card overflow-hidden !p-0">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -543,42 +576,8 @@ export default function InvoicesPage() {
                       </span>
                     </td>
                     <td className="px-2 py-2.5 text-right">
-                      <KebabMenu>
-                        {(close) => (
-                          <>
-                            <Link href={`/invoices/${inv.id}`} target="_blank" onClick={close}
-                              className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
-                              <Printer className="h-4 w-4 shrink-0" />
-                              <span className="flex-1 text-left">Open & Print</span>
-                            </Link>
-
-                            {/* ★ Duplicate — pre-fill create modal with this invoice */}
-                            <MenuItem
-                              icon={Copy}
-                              label="Duplicate invoice"
-                              onClick={() => { close(); openCreateModal(inv); }}
-                            />
-
-                            {inv.status !== 'cancelled' && Number(inv.balance) > 0 && (
-                              <MenuItem icon={DollarSign} label="Record payment" tone="success"
-                                onClick={() => { close(); openPaymentModal(inv); }} />
-                            )}
-
-                            {inv.status === 'issued' && (
-                              <MenuItem icon={Ban} label="Cancel invoice" tone="danger"
-                                onClick={() => { close(); requestCancel(inv); }} />
-                            )}
-
-                            {inv.status === 'cancelled' && (
-                              <MenuItem icon={Clock} label="Reopen"
-                                onClick={() => { close(); requestReopen(inv); }} />
-                            )}
-
-                            <MenuSeparator />
-                            <MenuItem icon={Trash2} label="Delete" tone="danger"
-                              onClick={() => { close(); requestDelete(inv); }} />
-                          </>
-                        )}
+                      <KebabMenu estimatedHeight={280}>
+                        {renderActions(inv)}
                       </KebabMenu>
                     </td>
                   </tr>
@@ -598,6 +597,123 @@ export default function InvoicesPage() {
       </div>
 
       {/* ══════════════════════════════════════════════════════════════
+         MOBILE CARDS
+         ══════════════════════════════════════════════════════════════ */}
+      <div className="md:hidden space-y-3">
+        {filtered.map((inv) => {
+          const meta = statusMeta(inv.status);
+          const StatusIcon = meta.icon;
+          const hasBalance = Number(inv.balance) > 0;
+
+          return (
+            <div key={inv.id} className="card !p-0 overflow-hidden">
+              {/* Header — click to open/print */}
+              <Link
+                href={`/invoices/${inv.id}`}
+                target="_blank"
+                className="block p-3.5 active:bg-slate-50 transition"
+              >
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+                      <Receipt className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-extrabold text-slate-900 truncate">
+                        #{inv.invoice_number}
+                      </div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">
+                        {fmtDate(inv.invoice_date)}
+                      </div>
+                    </div>
+                  </div>
+                  <span className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ring-1 ${meta.cls}`}>
+                    <StatusIcon className="h-2.5 w-2.5" />
+                    {meta.label}
+                  </span>
+                </div>
+
+                <div className="text-[12px] text-slate-700 truncate pl-[44px]">
+                  {inv.bill_to}
+                </div>
+                {inv.attention && (
+                  <div className="text-[10px] text-slate-500 truncate pl-[44px] mt-0.5">
+                    Attn: {inv.attention}
+                  </div>
+                )}
+              </Link>
+
+              {/* Amounts grid */}
+              <div className="grid grid-cols-3 divide-x divide-slate-100 border-t border-slate-100">
+                <div className="px-2.5 py-2.5 text-center">
+                  <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Total</div>
+                  <div className="text-[12px] font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {money(inv.total)}
+                  </div>
+                </div>
+                <div className="px-2.5 py-2.5 text-center">
+                  <div className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">Paid</div>
+                  <div className="text-[12px] font-bold text-emerald-700 mt-0.5 tabular-nums">
+                    {money(inv.amount_paid)}
+                  </div>
+                </div>
+                <div className={`px-2.5 py-2.5 text-center ${hasBalance ? 'bg-amber-50/50' : ''}`}>
+                  <div className={`text-[9px] uppercase tracking-wider font-bold ${
+                    hasBalance ? 'text-amber-700' : 'text-slate-500'
+                  }`}>Balance</div>
+                  <div className={`text-[12px] font-bold mt-0.5 tabular-nums ${
+                    hasBalance ? 'text-amber-700' : 'text-slate-400'
+                  }`}>
+                    {money(inv.balance)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Actions row */}
+              <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                <Link
+                  href={`/invoices/${inv.id}`}
+                  target="_blank"
+                  className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Open
+                </Link>
+
+                {inv.status !== 'cancelled' && hasBalance && (
+                  <button
+                    onClick={() => openPaymentModal(inv)}
+                    className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-emerald-600 active:bg-emerald-700 transition"
+                  >
+                    <DollarSign className="h-3.5 w-3.5" />
+                    Pay
+                  </button>
+                )}
+
+                <KebabMenu estimatedHeight={300}>
+                  {renderActions(inv)}
+                </KebabMenu>
+              </div>
+            </div>
+          );
+        })}
+
+        {!filtered.length && !loading && (
+          <div className="card py-14 text-center text-slate-400">
+            <Receipt className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+            <div className="text-[12px] font-semibold text-slate-600">
+              {invoices.length ? 'No invoices match the filters.' : 'No invoices yet.'}
+            </div>
+            {!invoices.length && (
+              <button onClick={() => openCreateModal()} className="btn-primary mt-4 inline-flex">
+                <Plus className="h-4 w-4" /> Create first invoice
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ══════════════════════════════════════════════════════════════
          CREATE / DUPLICATE MODAL
          ══════════════════════════════════════════════════════════════ */}
       <Modal
@@ -605,35 +721,33 @@ export default function InvoicesPage() {
         onClose={closeCreateModal}
         title={
           duplicatedFrom
-            ? `Duplicate Invoice · #${nextNumber}`
+            ? `Duplicate · #${nextNumber}`
             : `New Invoice · #${nextNumber}`
         }
         maxWidth="max-w-3xl"
       >
         {creating && (
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5">
 
-            {/* ★ Duplicate banner */}
+            {/* Duplicate banner */}
             {duplicatedFrom && (
-              <div className="rounded-xl bg-gradient-to-r from-sky-50 to-emerald-50 border border-sky-100 p-3.5 flex items-start gap-3">
-                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-sky-600 ring-1 ring-sky-100 shadow-sm">
+              <div className="rounded-xl bg-gradient-to-r from-sky-50 to-emerald-50 border border-sky-100 p-3 sm:p-3.5 flex items-start gap-3">
+                <div className="grid h-8 w-8 sm:h-9 sm:w-9 shrink-0 place-items-center rounded-xl bg-white text-sky-600 ring-1 ring-sky-100 shadow-sm">
                   <Sparkles className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[12px] font-bold text-slate-900">
-                    Duplicated from invoice #{duplicatedFrom.invoice_number}
+                    Duplicated from #{duplicatedFrom.invoice_number}
                   </div>
-                  <div className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                    All details have been copied. The invoice number and date
-                    are fresh, and payments are <strong>not</strong> carried over.
-                    Edit anything you need and save.
+                  <div className="text-[10px] sm:text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Invoice number and date are fresh. Payments are <strong>not</strong> carried over.
                   </div>
                 </div>
               </div>
             )}
 
-            {/* ── Bill To section ── */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 space-y-4">
+            {/* Bill To */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-3 sm:p-4 space-y-3 sm:space-y-4">
               <div className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-sky-600" />
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
@@ -641,7 +755,7 @@ export default function InvoicesPage() {
                 </div>
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-4">
+              <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
                 <div className="sm:col-span-2">
                   <label className="label">Client / Institution <span className="text-red-500">*</span></label>
                   <input className="input" placeholder="UNILIA LAWS Campus"
@@ -649,7 +763,7 @@ export default function InvoicesPage() {
                     onChange={(e) => setCreating({ ...creating, bill_to: e.target.value })} />
                 </div>
                 <div>
-                  <label className="label">Attention (optional)</label>
+                  <label className="label">Attention</label>
                   <div className="relative">
                     <UserIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                     <input className="input pl-9" placeholder="e.g. Finance Office"
@@ -658,7 +772,7 @@ export default function InvoicesPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="label">Phone (optional)</label>
+                  <label className="label">Phone</label>
                   <div className="relative">
                     <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                     <input className="input pl-9" placeholder="+265 …"
@@ -667,7 +781,7 @@ export default function InvoicesPage() {
                   </div>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="label">Address (optional)</label>
+                  <label className="label">Address</label>
                   <div className="relative">
                     <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                     <input className="input pl-9" placeholder="Street, City, Country"
@@ -684,19 +798,19 @@ export default function InvoicesPage() {
               </div>
             </div>
 
-            {/* ── Line items ── */}
+            {/* Line items */}
             <div>
-              <div className="flex items-center justify-between mb-3">
-                <div>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="min-w-0">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     Line Items
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
+                  <div className="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 hidden sm:block">
                     Only description, quantity and price are required.
                   </div>
                 </div>
-                <button onClick={addLine} className="btn-outline btn-sm">
-                  <Plus className="h-3 w-3" /> Add line
+                <button onClick={addLine} className="btn-outline btn-sm shrink-0">
+                  <Plus className="h-3 w-3" /> Add
                 </button>
               </div>
 
@@ -713,34 +827,37 @@ export default function InvoicesPage() {
                       </div>
 
                       <div>
-                        <label className="label !text-[10px]">Additional Description (optional)</label>
+                        <label className="label !text-[10px]">Additional Description</label>
                         <textarea className="input !py-2" rows={2}
-                          placeholder="Extra details shown in italic under the description…"
+                          placeholder="Extra details…"
                           value={line.additional_description ?? ''}
                           onChange={(e) => updateLine(i, { additional_description: e.target.value })} />
                       </div>
 
-                      <div className="grid grid-cols-12 gap-2 items-start">
-                        <div className="col-span-12 sm:col-span-4">
-                          <label className="label !text-[10px]">Billing Unit</label>
-                          <div className="grid grid-cols-2 gap-1 rounded-lg bg-white border-2 border-slate-200 p-0.5">
-                            <button type="button"
-                              onClick={() => switchUnitType(i, 'months')}
-                              className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
-                                line.unit_type === 'months' ? 'bg-sky-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-                              }`}>
-                              <Calendar className="h-3 w-3" /> Months
-                            </button>
-                            <button type="button"
-                              onClick={() => switchUnitType(i, 'quantity')}
-                              className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
-                                line.unit_type === 'quantity' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-                              }`}>
-                              <Hash className="h-3 w-3" /> Quantity
-                            </button>
-                          </div>
+                      {/* Billing Unit — full width on mobile */}
+                      <div>
+                        <label className="label !text-[10px]">Billing Unit</label>
+                        <div className="grid grid-cols-2 gap-1 rounded-lg bg-white border-2 border-slate-200 p-0.5">
+                          <button type="button"
+                            onClick={() => switchUnitType(i, 'months')}
+                            className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+                              line.unit_type === 'months' ? 'bg-sky-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+                            }`}>
+                            <Calendar className="h-3 w-3" /> Months
+                          </button>
+                          <button type="button"
+                            onClick={() => switchUnitType(i, 'quantity')}
+                            className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+                              line.unit_type === 'quantity' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+                            }`}>
+                            <Hash className="h-3 w-3" /> Quantity
+                          </button>
                         </div>
-                        <div className="col-span-6 sm:col-span-3">
+                      </div>
+
+                      {/* Quantity + Price — 2 columns on mobile, wider on desktop */}
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
                           <label className="label !text-[10px]">
                             {line.unit_type === 'months' ? 'Months' : 'Quantity'} <span className="text-red-500">*</span>
                           </label>
@@ -748,9 +865,9 @@ export default function InvoicesPage() {
                             value={line.quantity_months}
                             onChange={(e) => updateLine(i, { quantity_months: Number(e.target.value) || 1 })} />
                         </div>
-                        <div className="col-span-6 sm:col-span-5">
+                        <div>
                           <label className="label !text-[10px]">
-                            Unit Price {line.unit_type === 'months' ? '(per month)' : ''} <span className="text-red-500">*</span>
+                            Unit Price <span className="text-red-500">*</span>
                           </label>
                           <input type="number" min={0} className="input !py-2"
                             value={line.unit_price}
@@ -760,7 +877,7 @@ export default function InvoicesPage() {
 
                       <div className="flex items-center justify-between pt-2 border-t border-slate-200">
                         <div className="text-[11px] text-slate-500">
-                          Line total: <span className="font-bold text-slate-800">{money(lineTotal)}</span>
+                          Line total: <span className="font-bold text-slate-800 tabular-nums">{money(lineTotal)}</span>
                         </div>
                         {creating.items.length > 1 && (
                           <button onClick={() => removeLine(i)}
@@ -775,7 +892,7 @@ export default function InvoicesPage() {
               </div>
             </div>
 
-            {/* ── Notes ── */}
+            {/* Notes */}
             <div>
               <label className="label">Notes (optional)</label>
               <textarea className="input" rows={2}
@@ -784,8 +901,8 @@ export default function InvoicesPage() {
                 onChange={(e) => setCreating({ ...creating, notes: e.target.value })} />
             </div>
 
-            {/* ── Initial payment (optional) ── */}
-            <div className="rounded-xl border-2 border-emerald-100 bg-emerald-50/40 p-4 space-y-3">
+            {/* Initial payment */}
+            <div className="rounded-xl border-2 border-emerald-100 bg-emerald-50/40 p-3 sm:p-4 space-y-3">
               <label className="flex items-center gap-3 cursor-pointer">
                 <input type="checkbox"
                   checked={creating.record_initial_payment}
@@ -797,14 +914,14 @@ export default function InvoicesPage() {
                       amount: e.target.checked ? lineTotals.subtotal : 0,
                     },
                   })}
-                  className="h-4 w-4 rounded border-slate-300" />
+                  className="h-4 w-4 rounded border-slate-300 shrink-0" />
                 <span className="text-[12px] font-bold text-emerald-800 flex items-center gap-1.5">
                   <DollarSign className="h-3.5 w-3.5" /> Record an initial payment
                 </span>
               </label>
 
               {creating.record_initial_payment && (
-                <div className="grid sm:grid-cols-2 gap-4 pt-2">
+                <div className="grid sm:grid-cols-2 gap-3 sm:gap-4 pt-2">
                   <div>
                     <label className="label">Amount Paid (MWK)</label>
                     <input type="number" min={0} className="input"
@@ -838,7 +955,7 @@ export default function InvoicesPage() {
                       })} />
                   </div>
                   <div>
-                    <label className="label">Reference (optional)</label>
+                    <label className="label">Reference</label>
                     <input className="input" placeholder="e.g. MP240912ABC123"
                       value={creating.initial_payment.reference}
                       onChange={(e) => setCreating({
@@ -846,26 +963,17 @@ export default function InvoicesPage() {
                         initial_payment: { ...creating.initial_payment, reference: e.target.value },
                       })} />
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="label">Notes (optional)</label>
-                    <input className="input" placeholder="e.g. First installment"
-                      value={creating.initial_payment.notes}
-                      onChange={(e) => setCreating({
-                        ...creating,
-                        initial_payment: { ...creating.initial_payment, notes: e.target.value },
-                      })} />
-                  </div>
                 </div>
               )}
             </div>
 
-            {/* ── Totals preview ── */}
-            <div className="rounded-xl bg-gradient-to-r from-sky-50 to-emerald-50 p-4 border border-sky-100">
+            {/* Totals preview */}
+            <div className="rounded-xl bg-gradient-to-r from-sky-50 to-emerald-50 p-3 sm:p-4 border border-sky-100">
               <div className="flex items-center justify-between">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
                   Invoice Total
                 </div>
-                <div className="text-2xl font-bold text-emerald-700">
+                <div className="text-xl sm:text-2xl font-bold text-emerald-700 tabular-nums">
                   {money(lineTotals.subtotal)}
                 </div>
               </div>
@@ -873,11 +981,11 @@ export default function InvoicesPage() {
                 <div className="mt-3 pt-3 border-t border-sky-100 grid grid-cols-2 gap-4 text-[12px]">
                   <div>
                     <div className="text-slate-500 text-[10px] uppercase tracking-wider">Paid</div>
-                    <div className="font-bold text-emerald-700">{money(creating.initial_payment.amount)}</div>
+                    <div className="font-bold text-emerald-700 tabular-nums">{money(creating.initial_payment.amount)}</div>
                   </div>
                   <div className="text-right">
                     <div className="text-slate-500 text-[10px] uppercase tracking-wider">Balance</div>
-                    <div className="font-bold text-amber-700">
+                    <div className="font-bold text-amber-700 tabular-nums">
                       {money(Math.max(0, lineTotals.subtotal - (Number(creating.initial_payment.amount) || 0)))}
                     </div>
                   </div>
@@ -885,10 +993,10 @@ export default function InvoicesPage() {
               )}
             </div>
 
-            {/* ── Actions ── */}
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={closeCreateModal} className="btn-outline">Cancel</button>
-              <button onClick={saveNew} disabled={saving} className="btn-primary">
+            {/* Actions */}
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 pt-4 border-t border-slate-100">
+              <button onClick={closeCreateModal} className="btn-outline w-full sm:w-auto">Cancel</button>
+              <button onClick={saveNew} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Receipt className="h-4 w-4" />}
                 {duplicatedFrom ? 'Create Duplicate' : 'Create Invoice'}
               </button>
@@ -903,35 +1011,33 @@ export default function InvoicesPage() {
       <Modal
         open={!!paying}
         onClose={() => setPaying(null)}
-        title={paying ? `Record Payment · Invoice #${paying.invoice_number}` : ''}
+        title={paying ? `Payment · #${paying.invoice_number}` : ''}
         maxWidth="max-w-lg"
       >
         {paying && (
           <div className="space-y-4">
-            <div className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-100 grid grid-cols-3 gap-3 text-center">
+            <div className="rounded-xl bg-slate-50 p-3 sm:p-4 ring-1 ring-slate-100 grid grid-cols-3 gap-2 sm:gap-3 text-center">
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Total</div>
-                <div className="text-[13px] font-bold text-slate-900 mt-1">{money(paying.total)}</div>
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Total</div>
+                <div className="text-[12px] sm:text-[13px] font-bold text-slate-900 mt-1 tabular-nums">{money(paying.total)}</div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-emerald-600 font-semibold">Paid</div>
-                <div className="text-[13px] font-bold text-emerald-700 mt-1">{money(paying.amount_paid)}</div>
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-emerald-600 font-semibold">Paid</div>
+                <div className="text-[12px] sm:text-[13px] font-bold text-emerald-700 mt-1 tabular-nums">{money(paying.amount_paid)}</div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-amber-600 font-semibold">Balance</div>
-                <div className="text-[13px] font-bold text-amber-700 mt-1">{money(paying.balance)}</div>
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-amber-600 font-semibold">Balance</div>
+                <div className="text-[12px] sm:text-[13px] font-bold text-amber-700 mt-1 tabular-nums">{money(paying.balance)}</div>
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Amount <span className="text-red-500">*</span></label>
                 <input type="number" min={0} className="input"
                   value={(paying as any)._pay_amount}
                   onChange={(e) => setPaying({ ...paying, _pay_amount: Number(e.target.value) || 0 } as any)} />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Max: {money(paying.balance)}
-                </p>
+                <p className="mt-1 text-[11px] text-slate-500">Max: {money(paying.balance)}</p>
               </div>
               <div>
                 <label className="label">Payment Method</label>
@@ -973,7 +1079,7 @@ export default function InvoicesPage() {
                   {paying.payments.map((p) => (
                     <div key={p.id} className="flex items-center justify-between gap-3 px-3 py-2">
                       <div className="min-w-0">
-                        <div className="text-[12px] font-semibold text-slate-800">{money(p.amount)}</div>
+                        <div className="text-[12px] font-semibold text-slate-800 tabular-nums">{money(p.amount)}</div>
                         <div className="text-[10px] text-slate-500">
                           {fmtDate(p.payment_date)} · {PAYMENT_LABELS[p.payment_method]}
                           {p.reference ? ` · ${p.reference}` : ''}
@@ -989,9 +1095,9 @@ export default function InvoicesPage() {
               </div>
             )}
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setPaying(null)} className="btn-outline">Cancel</button>
-              <button onClick={submitPayment} disabled={saving} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 pt-4 border-t border-slate-100">
+              <button onClick={() => setPaying(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
+              <button onClick={submitPayment} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
                 Record Payment
               </button>
@@ -1019,14 +1125,14 @@ export default function InvoicesPage() {
               </div>
               <p className="text-sm text-slate-600 pt-1">{confirm.message}</p>
             </div>
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline">Cancel</button>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 pt-4 border-t border-slate-100">
+              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline w-full sm:w-auto">Cancel</button>
               <button onClick={runConfirm} disabled={confirmBusy}
-                className={
+                className={`w-full sm:w-auto ${
                   confirm.variant === 'danger' ? 'btn-danger'
                   : confirm.variant === 'success' ? 'btn-success'
                   : 'btn-primary'
-                }>
+                }`}>
                 {confirmBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : confirm.confirmLabel}
               </button>
             </div>
@@ -1047,22 +1153,26 @@ const TONES: Record<string, any> = {
   amber:   { bg: 'bg-amber-50',   text: 'text-amber-600',   ring: 'ring-amber-100',   gradient: 'from-amber-500 to-amber-400' },
 };
 
-function StatCard({ label, value, icon: Icon, tone = 'sky', sub }: {
+function StatCard({
+  label, value, icon: Icon, tone = 'sky', sub, compact = false,
+}: {
   label: string; value: string | number; icon: React.ElementType;
-  tone?: keyof typeof TONES; sub?: string;
+  tone?: keyof typeof TONES; sub?: string; compact?: boolean;
 }) {
   const t = TONES[tone];
   return (
-    <div className="card card-hover relative overflow-hidden !p-4">
+    <div className={`card card-hover relative overflow-hidden ${compact ? '!p-3 sm:!p-4' : '!p-4'}`}>
       <div className={`absolute -right-4 -top-4 h-20 w-20 rounded-full bg-gradient-to-br ${t.gradient} opacity-[0.08]`} />
-      <div className="flex items-start justify-between relative">
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">{label}</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{value}</div>
-          {sub && <div className="text-[11px] text-slate-500 mt-0.5">{sub}</div>}
+      <div className="flex items-start justify-between relative gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">{label}</div>
+          <div className={`mt-1 ${compact ? 'text-base sm:text-2xl' : 'text-2xl'} font-bold text-slate-900 tabular-nums break-words leading-tight`}>
+            {value}
+          </div>
+          {sub && <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 truncate">{sub}</div>}
         </div>
-        <div className={`grid h-10 w-10 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
-          <Icon className="h-5 w-5" />
+        <div className={`grid ${compact ? 'h-8 w-8 sm:h-10 sm:w-10' : 'h-10 w-10'} shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
+          <Icon className={compact ? 'h-4 w-4 sm:h-5 sm:w-5' : 'h-5 w-5'} />
         </div>
       </div>
     </div>
@@ -1127,7 +1237,7 @@ function KebabMenu({
   return (
     <>
       <button ref={btnRef} onClick={toggle}
-        className={`grid place-items-center h-8 w-8 rounded-lg transition ${
+        className={`grid place-items-center h-8 w-8 rounded-lg transition shrink-0 ${
           open ? 'bg-sky-100 text-sky-700' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
         }`} aria-label="Actions">
         <MoreVertical className="h-4 w-4" />

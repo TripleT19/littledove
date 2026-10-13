@@ -107,7 +107,7 @@ export default function ExpensesPage() {
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  /* ── Bulk add ─────────────────────────────────────────────────── */
+  /* Bulk add */
   const [bulkCreating, setBulkCreating] = useState<{
     outlet_id: number | '';
     expense_date: string;
@@ -116,7 +116,7 @@ export default function ExpensesPage() {
     rows: BulkRow[];
   } | null>(null);
 
-  /* ── Log recurring occurrence ─────────────────────────────────── */
+  /* Log recurring occurrence */
   const [logging, setLogging] = useState<{
     base: Expense;
     amount: number | '';
@@ -444,7 +444,6 @@ export default function ExpensesPage() {
      LOG RECURRING OCCURRENCE
      ══════════════════════════════════════════════════════════════════ */
   const openLog = (expense: Expense) => {
-    /* Find the most recent occurrence in the same recurring series */
     const siblings = expenses.filter((x) =>
       x.id === expense.id ||
       x.id === expense.recurring_parent_id ||
@@ -455,7 +454,6 @@ export default function ExpensesPage() {
       .slice()
       .sort((a, b) => new Date(b.expense_date).getTime() - new Date(a.expense_date).getTime())[0];
 
-    /* Next period = latest date + 1 month */
     const nextDate = (() => {
       const base = latest ? new Date(latest.expense_date) : new Date();
       base.setMonth(base.getMonth() + 1);
@@ -495,6 +493,34 @@ export default function ExpensesPage() {
     } finally { setSaving(false); }
   };
 
+  /* Build the actions menu once, reused by table + mobile card */
+  const renderActions = (e: Expense) => (close: () => void) => (
+    <>
+      <MenuItem icon={Eye} label="View details"
+        onClick={() => { close(); setViewing(e); }} />
+      {e.is_recurring && (
+        <MenuItem icon={Repeat} label="Log next occurrence" tone="success"
+          onClick={() => { close(); openLog(e); }} />
+      )}
+      {e.status !== 'approved' && (
+        <MenuItem icon={Pencil} label="Edit"
+          onClick={() => { close(); openEdit(e); }} />
+      )}
+      {e.status === 'pending' && (
+        <>
+          <MenuSeparator />
+          <MenuItem icon={CheckCircle2} label="Approve" tone="success"
+            onClick={() => { close(); requestApprove(e); }} />
+          <MenuItem icon={XCircle} label="Reject" tone="danger"
+            onClick={() => { close(); requestReject(e); }} />
+        </>
+      )}
+      <MenuSeparator />
+      <MenuItem icon={Trash2} label="Delete" tone="danger"
+        onClick={() => { close(); requestDelete(e); }} />
+    </>
+  );
+
   /* ══════════════════════════════════════════════════════════════════
      RENDER
      ══════════════════════════════════════════════════════════════════ */
@@ -507,29 +533,33 @@ export default function ExpensesPage() {
           <div className="flex gap-2 flex-wrap">
             <button onClick={load} disabled={loading} className="btn-outline">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             <button className="btn-outline" onClick={openBulkAdd} disabled={!outlets.length}>
-              <ListPlus className="h-4 w-4" /> Bulk Add
+              <ListPlus className="h-4 w-4" />
+              <span className="hidden sm:inline">Bulk Add</span>
+              <span className="sm:hidden">Bulk</span>
             </button>
             <button className="btn-accent" onClick={openNew} disabled={!outlets.length}>
-              <Plus className="h-4 w-4" /> New Expense
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">New Expense</span>
+              <span className="sm:hidden">New</span>
             </button>
           </div>
         }
       />
 
-      {/* Stat strip */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 mb-4">
+      {/* Stat strip — 2 columns on phone, 4 on xl */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 mb-4">
         <StatCard label="Total Expenses" value={money(stats?.total ?? 0)} icon={TrendingDown} tone="rose"
-          sub="Approved (all time)" />
+          sub="Approved (all time)" compact />
         <StatCard label="This Month" value={money(stats?.this_month ?? 0)} icon={Calendar} tone="sky"
-          sub="Approved this month" />
-        <StatCard label="Pending Approval" value={money(stats?.pending ?? 0)} icon={Clock}
+          sub="Approved this month" compact />
+        <StatCard label="Pending" value={money(stats?.pending ?? 0)} icon={Clock}
           tone={(stats?.pending ?? 0) > 0 ? 'amber' : 'emerald'}
-          sub={(stats?.pending ?? 0) > 0 ? 'Needs review' : 'Nothing pending'} />
-        <StatCard label="Recurring" value={num(expenses.filter((e) => e.is_recurring).length)} icon={Repeat} tone="emerald"
-          sub="Tracked over time" />
+          sub={(stats?.pending ?? 0) > 0 ? 'Needs review' : 'Nothing pending'} compact />
+        <StatCard label="Recurring" value={num(expenses.filter((e) => e.is_recurring).length)} icon={Repeat}
+          tone="emerald" sub="Tracked over time" compact />
       </div>
 
       {/* Breakdown strip */}
@@ -554,7 +584,7 @@ export default function ExpensesPage() {
                     <div key={c.category}>
                       <div className="flex items-center justify-between text-[11px] mb-1">
                         <span className="font-semibold text-slate-700 truncate">{c.label}</span>
-                        <span className="font-bold text-slate-800 whitespace-nowrap ml-2">{money(c.total)}</span>
+                        <span className="font-bold text-slate-800 whitespace-nowrap ml-2 tabular-nums">{money(c.total)}</span>
                       </div>
                       <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                         <div
@@ -588,7 +618,7 @@ export default function ExpensesPage() {
                     <div key={o.outlet_id}>
                       <div className="flex items-center justify-between text-[11px] mb-1">
                         <span className="font-semibold text-slate-700 truncate">{o.outlet_name ?? '—'}</span>
-                        <span className="font-bold text-slate-800 whitespace-nowrap ml-2">{money(o.total)}</span>
+                        <span className="font-bold text-slate-800 whitespace-nowrap ml-2 tabular-nums">{money(o.total)}</span>
                       </div>
                       <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                         <div
@@ -607,11 +637,11 @@ export default function ExpensesPage() {
 
       {/* Filter bar */}
       <div className="card mb-4 !p-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px]">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input className="input pl-10 pr-10"
-              placeholder="Search description, vendor, ref…"
+              placeholder="Search description, vendor…"
               value={search} onChange={(e) => setSearch(e.target.value)} />
             {search && (
               <button onClick={() => setSearch('')}
@@ -623,27 +653,30 @@ export default function ExpensesPage() {
 
           <button
             onClick={() => setRecurringOnly((v) => !v)}
-            className={`btn-outline ${recurringOnly ? '!border-emerald-400 !text-emerald-700 !bg-emerald-50' : ''}`}
+            className={`btn-outline shrink-0 ${recurringOnly ? '!border-emerald-400 !text-emerald-700 !bg-emerald-50' : ''}`}
             title="Show recurring expenses only"
           >
-            <Repeat className="h-4 w-4" /> Recurring
+            <Repeat className="h-4 w-4" />
+            <span className="hidden sm:inline">Recurring</span>
           </button>
 
           <button onClick={() => setShowFilters((v) => !v)}
-            className={`btn-outline ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}>
-            <Filter className="h-4 w-4" /> Filters
+            className={`btn-outline shrink-0 ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}>
+            <Filter className="h-4 w-4" />
+            <span className="hidden sm:inline">Filters</span>
             {hasActiveFilter && <span className="ml-1 h-2 w-2 rounded-full bg-sky-500" />}
           </button>
 
           {hasActiveFilter && (
-            <button onClick={clearFilters} className="btn-outline btn-sm">
-              <X className="h-3.5 w-3.5" /> Clear
+            <button onClick={clearFilters} className="btn-outline btn-sm shrink-0">
+              <X className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Clear</span>
             </button>
           )}
         </div>
 
         {showFilters && (
-          <div className="mt-3 grid sm:grid-cols-2 lg:grid-cols-4 gap-3 border-t border-slate-100 pt-3">
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 border-t border-slate-100 pt-3">
             <div>
               <label className="label">Outlet</label>
               <select className="input" value={outletFilter}
@@ -688,8 +721,10 @@ export default function ExpensesPage() {
         )}
       </div>
 
-      {/* Table */}
-      <div className="card overflow-hidden !p-0">
+      {/* ══════════════════════════════════════════════════════════════
+         DESKTOP TABLE
+         ══════════════════════════════════════════════════════════════ */}
+      <div className="hidden md:block card overflow-hidden !p-0">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -744,37 +779,12 @@ export default function ExpensesPage() {
                   <td className="px-3 py-2.5">
                     <StatusBadge status={e.status} />
                   </td>
-                  <td className="px-3 py-2.5 text-right text-[13px] font-bold text-slate-800 whitespace-nowrap">
+                  <td className="px-3 py-2.5 text-right text-[13px] font-bold text-slate-800 whitespace-nowrap tabular-nums">
                     {money(e.amount)}
                   </td>
                   <td className="px-2 py-2.5 text-right" onClick={(ev) => ev.stopPropagation()}>
-                    <KebabMenu>
-                      {(close) => (
-                        <>
-                          <MenuItem icon={Eye} label="View details"
-                            onClick={() => { close(); setViewing(e); }} />
-                          {e.is_recurring && (
-                            <MenuItem icon={Repeat} label="Log next occurrence" tone="success"
-                              onClick={() => { close(); openLog(e); }} />
-                          )}
-                          {e.status !== 'approved' && (
-                            <MenuItem icon={Pencil} label="Edit"
-                              onClick={() => { close(); openEdit(e); }} />
-                          )}
-                          {e.status === 'pending' && (
-                            <>
-                              <MenuSeparator />
-                              <MenuItem icon={CheckCircle2} label="Approve" tone="success"
-                                onClick={() => { close(); requestApprove(e); }} />
-                              <MenuItem icon={XCircle} label="Reject" tone="danger"
-                                onClick={() => { close(); requestReject(e); }} />
-                            </>
-                          )}
-                          <MenuSeparator />
-                          <MenuItem icon={Trash2} label="Delete" tone="danger"
-                            onClick={() => { close(); requestDelete(e); }} />
-                        </>
-                      )}
+                    <KebabMenu estimatedHeight={300}>
+                      {renderActions(e)}
                     </KebabMenu>
                   </td>
                 </tr>
@@ -792,6 +802,120 @@ export default function ExpensesPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* ══════════════════════════════════════════════════════════════
+         MOBILE CARDS
+         ══════════════════════════════════════════════════════════════ */}
+      <div className="md:hidden space-y-3">
+        {filtered.map((e) => (
+          <div key={e.id} className="card !p-0 overflow-hidden">
+            {/* Header — tap to view */}
+            <button
+              onClick={() => setViewing(e)}
+              className="w-full text-left p-3.5 active:bg-slate-50 transition"
+            >
+              <div className="flex items-start justify-between gap-2 mb-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-bold text-slate-900 leading-snug">
+                    {e.description}
+                  </div>
+                  {e.vendor && (
+                    <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                      To: {e.vendor}
+                    </div>
+                  )}
+                </div>
+                <StatusBadge status={e.status} />
+              </div>
+
+              {/* Chips */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {e.is_recurring && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-700 ring-1 ring-emerald-200">
+                    <Repeat className="h-2.5 w-2.5" /> Recurring
+                  </span>
+                )}
+                {e.recurring_parent_id && (
+                  <span className="inline-flex items-center rounded-full bg-sky-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-700 ring-1 ring-sky-200">
+                    Occurrence
+                  </span>
+                )}
+                <span className="inline-flex items-center rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700">
+                  {e.category_label}
+                </span>
+              </div>
+            </button>
+
+            {/* Amount + meta strip */}
+            <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100">
+              <div className="px-3 py-2.5">
+                <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                  Date
+                </div>
+                <div className="text-[12px] font-semibold text-slate-700 mt-0.5">
+                  {fmtDate(e.expense_date)}
+                </div>
+              </div>
+              <div className="px-3 py-2.5 text-right">
+                <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                  Amount
+                </div>
+                <div className="text-[14px] font-bold text-slate-900 mt-0.5 tabular-nums">
+                  {money(e.amount)}
+                </div>
+              </div>
+            </div>
+
+            {/* Action row */}
+            <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+              <button
+                onClick={() => setViewing(e)}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition"
+              >
+                <Eye className="h-3.5 w-3.5" /> View
+              </button>
+
+              {e.is_recurring && (
+                <button
+                  onClick={() => openLog(e)}
+                  className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-emerald-600 active:bg-emerald-700 transition"
+                >
+                  <Repeat className="h-3.5 w-3.5" /> Log
+                </button>
+              )}
+
+              {e.status === 'pending' && (
+                <button
+                  onClick={() => requestApprove(e)}
+                  className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-sky-600 active:bg-sky-700 transition"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                </button>
+              )}
+
+              <KebabMenu estimatedHeight={300}>
+                {renderActions(e)}
+              </KebabMenu>
+            </div>
+          </div>
+        ))}
+
+        {!filtered.length && !loading && (
+          <div className="card py-14 text-center text-slate-400">
+            <Receipt className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+            <div className="text-[12px] font-semibold text-slate-600">
+              {expenses.length
+                ? 'No expenses match the filters.'
+                : 'No expenses yet.'}
+            </div>
+            {!expenses.length && (
+              <button onClick={openNew} className="btn-primary mt-4 inline-flex">
+                <Plus className="h-4 w-4" /> Record first expense
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ══════════════════════════════════════════════════════════════
@@ -814,7 +938,7 @@ export default function ExpensesPage() {
                   <Layers className="h-3.5 w-3.5" />
                   Shared across all rows
                 </div>
-                <div className="grid sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="label">Outlet <span className="text-red-500">*</span></label>
                     <select className="input" value={bulkCreating.outlet_id}
@@ -843,10 +967,10 @@ export default function ExpensesPage() {
                     </select>
                   </div>
                 </div>
-                <label className="flex items-center gap-2.5 cursor-pointer">
+                <label className="flex items-start gap-2.5 cursor-pointer">
                   <input type="checkbox" checked={bulkCreating.is_recurring}
                     onChange={(e) => setBulkCreating({ ...bulkCreating, is_recurring: e.target.checked })}
-                    className="h-4 w-4 rounded border-slate-300" />
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 shrink-0" />
                   <span className="text-[12px] font-semibold text-slate-700">
                     Mark these as <span className="text-emerald-700">recurring</span> (they can be logged again with an adjusted amount)
                   </span>
@@ -859,7 +983,7 @@ export default function ExpensesPage() {
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                     Expense Rows ({rowCount})
                   </span>
-                  <span className="text-[10px] text-slate-500">
+                  <span className="text-[10px] text-slate-500 hidden sm:inline">
                     Fill each row with a separate expense
                   </span>
                 </div>
@@ -890,9 +1014,12 @@ export default function ExpensesPage() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-12 gap-2">
-                        <div className="col-span-12 sm:col-span-4">
-                          <label className="text-[10px] font-semibold text-slate-500 mb-1 block">Description <span className="text-red-500">*</span></label>
+                      {/* Description + Amount first — most important */}
+                      <div className="grid grid-cols-3 gap-2 mb-2">
+                        <div className="col-span-2">
+                          <label className="text-[10px] font-semibold text-slate-500 mb-1 block">
+                            Description <span className="text-red-500">*</span>
+                          </label>
                           <input
                             className="input"
                             placeholder="What was this for?"
@@ -900,7 +1027,25 @@ export default function ExpensesPage() {
                             onChange={(e) => updateBulkRow(idx, { description: e.target.value })}
                           />
                         </div>
-                        <div className="col-span-6 sm:col-span-3">
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-500 mb-1 block">
+                            Amount <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            inputMode="decimal"
+                            className="input text-right tabular-nums"
+                            placeholder="0"
+                            value={row.amount}
+                            onChange={(e) => updateBulkRow(idx, { amount: e.target.value === '' ? '' : Number(e.target.value) })}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Category + Vendor */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
                           <label className="text-[10px] font-semibold text-slate-500 mb-1 block">Category</label>
                           <select
                             className="input"
@@ -912,24 +1057,13 @@ export default function ExpensesPage() {
                             ))}
                           </select>
                         </div>
-                        <div className="col-span-6 sm:col-span-3">
+                        <div>
                           <label className="text-[10px] font-semibold text-slate-500 mb-1 block">Vendor</label>
                           <input
                             className="input"
                             placeholder="Paid to…"
                             value={row.vendor}
                             onChange={(e) => updateBulkRow(idx, { vendor: e.target.value })}
-                          />
-                        </div>
-                        <div className="col-span-12 sm:col-span-2">
-                          <label className="text-[10px] font-semibold text-slate-500 mb-1 block">Amount <span className="text-red-500">*</span></label>
-                          <input
-                            type="number"
-                            min={0}
-                            className="input"
-                            placeholder="0"
-                            value={row.amount}
-                            onChange={(e) => updateBulkRow(idx, { amount: e.target.value === '' ? '' : Number(e.target.value) })}
                           />
                         </div>
                       </div>
@@ -952,12 +1086,16 @@ export default function ExpensesPage() {
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                   Total ({rowCount} row{rowCount === 1 ? '' : 's'})
                 </div>
-                <div className="text-[18px] font-bold text-slate-900">{money(bulkTotal)}</div>
+                <div className="text-lg sm:text-xl font-bold text-slate-900 tabular-nums">
+                  {money(bulkTotal)}
+                </div>
               </div>
 
-              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                <button onClick={() => setBulkCreating(null)} className="btn-outline">Cancel</button>
-                <button onClick={saveBulk} disabled={saving} className="btn-primary">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+                <button onClick={() => setBulkCreating(null)} className="btn-outline w-full sm:w-auto">
+                  Cancel
+                </button>
+                <button onClick={saveBulk} disabled={saving} className="btn-primary w-full sm:w-auto">
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListPlus className="h-4 w-4" />}
                   Save {rowCount} Expense{rowCount === 1 ? '' : 's'}
                 </button>
@@ -1017,10 +1155,10 @@ export default function ExpensesPage() {
                 </div>
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-4">
+              <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
                   <label className="label">New Amount <span className="text-red-500">*</span></label>
-                  <input type="number" min={0} className="input"
+                  <input type="number" min={0} className="input tabular-nums"
                     value={logging.amount}
                     onChange={(e) => setLogging({ ...logging, amount: e.target.value === '' ? '' : Number(e.target.value) })} />
                   <div className="mt-1.5 flex items-center justify-between text-[10px]">
@@ -1040,12 +1178,12 @@ export default function ExpensesPage() {
                     value={logging.expense_date}
                     onChange={(e) => setLogging({ ...logging, expense_date: e.target.value })} />
                   <div className="mt-1.5 text-[10px] text-slate-500">
-                    Defaults to next month from the last logged occurrence.
+                    Defaults to next month from the last occurrence.
                   </div>
                 </div>
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-4">
+              <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
                   <label className="label">Reference (optional)</label>
                   <input className="input" placeholder="e.g. TXN-12345"
@@ -1072,14 +1210,16 @@ export default function ExpensesPage() {
                   <Wallet className="h-3.5 w-3.5" />
                 </div>
                 <p className="text-[11px] text-slate-700 leading-relaxed pt-0.5">
-                  This creates a new expense entry linked to the same recurring series. Adjust
-                  the amount if the cost has changed this month.
+                  Creates a new expense entry linked to the same recurring series. Adjust the amount
+                  if the cost has changed this month.
                 </p>
               </div>
 
-              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                <button onClick={() => setLogging(null)} className="btn-outline">Cancel</button>
-                <button onClick={saveLog} disabled={saving} className="btn-primary">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+                <button onClick={() => setLogging(null)} className="btn-outline w-full sm:w-auto">
+                  Cancel
+                </button>
+                <button onClick={saveLog} disabled={saving} className="btn-primary w-full sm:w-auto">
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Repeat className="h-4 w-4" />}
                   Log Occurrence
                 </button>
@@ -1096,7 +1236,7 @@ export default function ExpensesPage() {
         title={editing?.id ? 'Edit Expense' : 'Record Expense'} maxWidth="max-w-2xl">
         {editing && (
           <div className="space-y-4">
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Outlet <span className="text-red-500">*</span></label>
                 <select className="input" value={editing.outlet_id}
@@ -1117,7 +1257,7 @@ export default function ExpensesPage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Category <span className="text-red-500">*</span></label>
                 <select className="input" value={editing.category}
@@ -1142,10 +1282,10 @@ export default function ExpensesPage() {
                 onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Amount <span className="text-red-500">*</span></label>
-                <input type="number" min={0} className="input"
+                <input type="number" min={0} inputMode="decimal" className="input tabular-nums"
                   value={editing.amount}
                   onChange={(e) => setEditing({ ...editing, amount: e.target.value })} />
               </div>
@@ -1161,7 +1301,7 @@ export default function ExpensesPage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Reference (optional)</label>
                 <input className="input" placeholder="e.g. TXN-12345"
@@ -1179,7 +1319,7 @@ export default function ExpensesPage() {
             <label className="flex items-start gap-3 rounded-xl border-2 border-dashed border-emerald-200 bg-emerald-50/50 p-3 cursor-pointer hover:bg-emerald-50 transition">
               <input type="checkbox" checked={!!editing.is_recurring}
                 onChange={(e) => setEditing({ ...editing, is_recurring: e.target.checked })}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300" />
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 shrink-0" />
               <div>
                 <div className="text-[12px] font-bold text-slate-800 flex items-center gap-1.5">
                   <Repeat className="h-3.5 w-3.5 text-emerald-600" />
@@ -1199,9 +1339,11 @@ export default function ExpensesPage() {
                 onChange={(e) => setEditing({ ...editing, notes: e.target.value })} />
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditing(null)} className="btn-outline">Cancel</button>
-              <button onClick={saveExpense} disabled={saving} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditing(null)} className="btn-outline w-full sm:w-auto">
+                Cancel
+              </button>
+              <button onClick={saveExpense} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : editing.id ? 'Save Changes' : 'Record Expense'}
               </button>
             </div>
@@ -1219,8 +1361,10 @@ export default function ExpensesPage() {
             <div className="rounded-xl bg-gradient-to-br from-sky-50 via-white to-emerald-50 border border-sky-100 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-[15px] font-bold text-slate-900">{viewing.description}</div>
-                  <div className="text-[12px] text-slate-600 mt-1 flex items-center gap-3 flex-wrap">
+                  <div className="text-[14px] sm:text-[15px] font-bold text-slate-900">
+                    {viewing.description}
+                  </div>
+                  <div className="text-[11px] sm:text-[12px] text-slate-600 mt-1 flex items-center gap-2 sm:gap-3 flex-wrap">
                     <span className="inline-flex items-center gap-1">
                       <Building2 className="h-3 w-3 text-slate-400" /> {viewing.outlet?.name ?? '—'}
                     </span>
@@ -1238,20 +1382,28 @@ export default function ExpensesPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-center">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Amount</div>
-                <div className="text-[15px] font-bold text-slate-900 mt-1">{money(viewing.amount)}</div>
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-500 font-bold">
+                  Amount
+                </div>
+                <div className="text-[13px] sm:text-[15px] font-bold text-slate-900 mt-1 tabular-nums">
+                  {money(viewing.amount)}
+                </div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-center">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Method</div>
-                <div className="text-[13px] font-bold text-slate-900 mt-1">
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-500 font-bold">
+                  Method
+                </div>
+                <div className="text-[12px] sm:text-[13px] font-bold text-slate-900 mt-1 truncate">
                   {PAYMENT_LABELS[viewing.payment_method] ?? viewing.payment_method}
                 </div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-center">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Category</div>
-                <div className="text-[13px] font-bold text-slate-900 mt-1 truncate">
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-500 font-bold">
+                  Category
+                </div>
+                <div className="text-[12px] sm:text-[13px] font-bold text-slate-900 mt-1 truncate">
                   {viewing.category_label}
                 </div>
               </div>
@@ -1289,28 +1441,42 @@ export default function ExpensesPage() {
               {viewing.notes && <DetailRow label="Notes" value={viewing.notes} />}
             </div>
 
-            <div className="flex justify-between gap-3 pt-4 border-t border-slate-100">
-              <div className="flex gap-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-3 pt-4 border-t border-slate-100">
+              <div className="flex gap-2 flex-wrap">
                 {viewing.is_recurring && (
-                  <button onClick={() => { openLog(viewing); setViewing(null); }} className="btn-success">
+                  <button
+                    onClick={() => { openLog(viewing); setViewing(null); }}
+                    className="btn-success flex-1 sm:flex-initial"
+                  >
                     <Repeat className="h-4 w-4" /> Log Occurrence
                   </button>
                 )}
                 {viewing.status === 'pending' && (
                   <>
-                    <button onClick={() => requestApprove(viewing)} className="btn-success">
+                    <button
+                      onClick={() => requestApprove(viewing)}
+                      className="btn-success flex-1 sm:flex-initial"
+                    >
                       <CheckCircle2 className="h-4 w-4" /> Approve
                     </button>
-                    <button onClick={() => requestReject(viewing)} className="btn-danger">
+                    <button
+                      onClick={() => requestReject(viewing)}
+                      className="btn-danger flex-1 sm:flex-initial"
+                    >
                       <XCircle className="h-4 w-4" /> Reject
                     </button>
                   </>
                 )}
               </div>
-              <div className="flex gap-2">
-                <button onClick={() => setViewing(null)} className="btn-outline">Close</button>
+              <div className="flex gap-2 sm:justify-end">
+                <button onClick={() => setViewing(null)} className="btn-outline flex-1 sm:flex-initial">
+                  Close
+                </button>
                 {viewing.status !== 'approved' && (
-                  <button onClick={() => { openEdit(viewing); setViewing(null); }} className="btn-primary">
+                  <button
+                    onClick={() => { openEdit(viewing); setViewing(null); }}
+                    className="btn-primary flex-1 sm:flex-initial"
+                  >
                     <Pencil className="h-4 w-4" /> Edit
                   </button>
                 )}
@@ -1320,7 +1486,9 @@ export default function ExpensesPage() {
         )}
       </Modal>
 
-      {/* Confirm modal */}
+      {/* ══════════════════════════════════════════════════════════════
+         CONFIRM MODAL
+         ══════════════════════════════════════════════════════════════ */}
       <Modal open={!!confirm} onClose={() => !confirmBusy && setConfirm(null)}
         title={confirm?.title ?? ''} maxWidth="max-w-md">
         {confirm && (
@@ -1336,15 +1504,17 @@ export default function ExpensesPage() {
               </div>
               <p className="text-sm text-slate-600 pt-1 whitespace-pre-line">{confirm.message}</p>
             </div>
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline">Cancel</button>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline w-full sm:w-auto">
+                Cancel
+              </button>
               <button onClick={runConfirm} disabled={confirmBusy}
-                className={
+                className={`w-full sm:w-auto ${
                   confirm.variant === 'danger' ? 'btn-danger'
                   : confirm.variant === 'success' ? 'btn-success'
                   : confirm.variant === 'warning' ? 'btn-warning'
                   : 'btn-primary'
-                }>
+                }`}>
                 {confirmBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : confirm.confirmLabel}
               </button>
             </div>
@@ -1366,22 +1536,28 @@ const TONES: Record<string, any> = {
   rose:    { bg: 'bg-rose-50',    text: 'text-rose-600',    ring: 'ring-rose-100',    gradient: 'from-rose-500 to-rose-400' },
 };
 
-function StatCard({ label, value, icon: Icon, tone = 'sky', sub }: {
+function StatCard({
+  label, value, icon: Icon, tone = 'sky', sub, compact = false,
+}: {
   label: string; value: string | number; icon: React.ElementType;
-  tone?: keyof typeof TONES; sub?: string;
+  tone?: keyof typeof TONES; sub?: string; compact?: boolean;
 }) {
   const t = TONES[tone];
   return (
-    <div className="card card-hover relative overflow-hidden !p-4">
+    <div className={`card card-hover relative overflow-hidden ${compact ? '!p-3 sm:!p-4' : '!p-4'}`}>
       <div className={`absolute -right-4 -top-4 h-20 w-20 rounded-full bg-gradient-to-br ${t.gradient} opacity-[0.08]`} />
-      <div className="flex items-start justify-between relative">
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">{label}</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{value}</div>
-          {sub && <div className="text-[11px] text-slate-500 mt-0.5">{sub}</div>}
+      <div className="flex items-start justify-between relative gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">
+            {label}
+          </div>
+          <div className={`mt-1 ${compact ? 'text-base sm:text-2xl' : 'text-2xl'} font-bold text-slate-900 tabular-nums break-words leading-tight`}>
+            {value}
+          </div>
+          {sub && <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 truncate">{sub}</div>}
         </div>
-        <div className={`grid h-10 w-10 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
-          <Icon className="h-5 w-5" />
+        <div className={`grid ${compact ? 'h-8 w-8 sm:h-10 sm:w-10' : 'h-10 w-10'} shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
+          <Icon className={compact ? 'h-4 w-4 sm:h-5 sm:w-5' : 'h-5 w-5'} />
         </div>
       </div>
     </div>
@@ -1398,7 +1574,7 @@ function StatusBadge({ status, large = false }: { status: string; large?: boolea
   const Icon = cfg.icon;
   const size = large ? 'px-3 py-1 text-[11px]' : 'px-2 py-0.5 text-[10px]';
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full ring-1 font-bold uppercase tracking-wider ${size} ${cfg.cls}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full ring-1 font-bold uppercase tracking-wider shrink-0 ${size} ${cfg.cls}`}>
       <Icon className={large ? 'h-3 w-3' : 'h-2.5 w-2.5'} /> {cfg.label}
     </span>
   );
@@ -1408,9 +1584,11 @@ function DetailRow({ label, value, tone, mono = false }: {
   label: string; value: string; tone?: 'danger'; mono?: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</span>
-      <span className={`text-[12px] text-right ${
+    <div className="flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5">
+      <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-500 shrink-0">
+        {label}
+      </span>
+      <span className={`text-[12px] text-right truncate ${
         tone === 'danger' ? 'text-red-600 font-semibold'
         : mono ? 'font-mono text-slate-700'
         : 'text-slate-800'
@@ -1477,7 +1655,7 @@ function KebabMenu({ children, estimatedHeight = 300 }: {
   return (
     <>
       <button ref={btnRef} onClick={toggle}
-        className={`grid place-items-center h-8 w-8 rounded-lg transition ${
+        className={`grid place-items-center h-8 w-8 rounded-lg transition shrink-0 ${
           open ? 'bg-sky-100 text-sky-700' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
         }`} aria-label="Actions">
         <MoreVertical className="h-4 w-4" />

@@ -144,7 +144,7 @@ export default function InventoryPage() {
   const manage = canManage(user?.role);
   const isChef = user?.role === 'chef' || user?.role === 'baker';
   const isManager = ['admin', 'coo', 'manager'].includes(user?.role || '');
-  const canSeeMoney = isManager; // ← Chefs/Bakers don't see money
+  const canSeeMoney = isManager;
 
   /* ══════════════════════════════════════════════════════════════════
      HELPERS
@@ -158,13 +158,11 @@ export default function InventoryPage() {
     return found?.name || `Outlet #${id}`;
   };
 
-  /* The user's assigned outlet */
   const myOutlet = useMemo(() => {
     if (user?.outlet_id == null) return null;
     return outlets.find((o) => Number(o.id) === Number(user.outlet_id)) || null;
   }, [user, outlets]);
 
-  /* The outlet whose inventory pool this user draws from */
   const myInventoryOutletId = useMemo(() => {
     if (!myOutlet) return null;
     return Number(myOutlet.inventory_outlet_id ?? myOutlet.id);
@@ -175,7 +173,6 @@ export default function InventoryPage() {
     return outlets.find((o) => Number(o.id) === myInventoryOutletId) || null;
   }, [myInventoryOutletId, outlets]);
 
-  /* ★ Outlets that share a given owner's inventory pool */
   const sharingOutletsFor = (ownerId: number | null | undefined): Outlet[] => {
     if (ownerId == null) return [];
     return outlets.filter(
@@ -189,12 +186,10 @@ export default function InventoryPage() {
   const visibleItems = useMemo(() => {
     let result = [...items];
 
-    /* Chef / Baker → only their outlet's effective inventory pool */
     if (isChef && myInventoryOutletId != null) {
       result = result.filter((i) => Number(i.outlet_id) === Number(myInventoryOutletId));
     }
 
-    /* Search */
     const q = search.trim().toLowerCase();
     if (q) {
       result = result.filter(
@@ -204,19 +199,16 @@ export default function InventoryPage() {
       );
     }
 
-    /* Outlet filter (managers only) */
     if (manage && outletFilter !== 'all') {
       result = result.filter((i) => Number(i.outlet_id) === Number(outletFilter));
     }
 
-    /* Stock filter */
     if (stockFilter === 'low') {
       result = result.filter((i) => Number(i.quantity) <= Number(i.reorder_level));
     } else if (stockFilter === 'ok') {
       result = result.filter((i) => Number(i.quantity) > Number(i.reorder_level));
     }
 
-    /* Sort */
     result.sort((a, b) => {
       let cmp = 0;
       switch (sortKey) {
@@ -242,11 +234,18 @@ export default function InventoryPage() {
     return { count: visibleItems.length, totalValue, lowStock };
   }, [visibleItems]);
 
-  /* Distinct outlets that appear in the visible inventory */
   const inventoryOutlets = useMemo(() => {
     const ids = new Set(items.map((i) => Number(i.outlet_id)));
     return outlets.filter((o) => ids.has(Number(o.id)));
   }, [items, outlets]);
+
+  const hasActiveFilter = search || outletFilter !== 'all' || stockFilter !== 'all';
+
+  const clearAllFilters = () => {
+    setSearch('');
+    setOutletFilter('all');
+    setStockFilter('all');
+  };
 
   /* ══════════════════════════════════════════════════════════════════
      CONFIRM
@@ -384,6 +383,12 @@ export default function InventoryPage() {
     });
   };
 
+  const openAdjust = (item: InventoryItem) => {
+    setAdjusting({ ...item });
+    setAdjustAmount(0);
+    setAdjustReason('');
+  };
+
   /* ══════════════════════════════════════════════════════════════════
      RENDER
      ══════════════════════════════════════════════════════════════════ */
@@ -400,33 +405,31 @@ export default function InventoryPage() {
           <div className="flex gap-2 flex-wrap">
             <button onClick={load} disabled={loading} className="btn-outline" title="Refresh">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             {manage && (
               <button className="btn-accent" disabled={!outlets.length} onClick={openCreateModal}>
-                <Plus className="h-4 w-4" /> Add Item
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Add Item</span>
+                <span className="sm:hidden">Add</span>
               </button>
             )}
           </div>
         }
       />
 
-      {/* ══════════════════════════════════════════════════════════════
-         CONTEXT BANNER — where the user is working
-         ══════════════════════════════════════════════════════════════ */}
+      {/* Context banner */}
       {isChef && myOutlet && (
         <div className="card mb-4 !py-3">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <div className="flex items-center gap-2 text-slate-700">
-              <Store className="h-4 w-4 text-sky-500" />
-              <span>
-                You are working at <strong>{myOutlet.name}</strong>
-              </span>
+              <Store className="h-4 w-4 text-sky-500 shrink-0" />
+              <span>You are working at <strong>{myOutlet.name}</strong></span>
             </div>
 
             {myInventoryOutletId !== Number(myOutlet.id) && myInventoryOutlet && (
               <div className="flex items-center gap-2 text-xs text-slate-500">
-                <Users className="h-3.5 w-3.5 text-emerald-500" />
+                <Users className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
                 <span>
                   Viewing <strong className="text-slate-700">{myInventoryOutlet.name}</strong>
                   {' '}shared stock pool
@@ -437,64 +440,65 @@ export default function InventoryPage() {
         </div>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════
-         STATS STRIP
-         Chefs/Bakers don't see Total Stock Value
-         ══════════════════════════════════════════════════════════════ */}
-      <div className={`grid gap-4 mb-4 ${canSeeMoney ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-        <div className="card !p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+      {/* Stats strip — 2 cols on mobile */}
+      <div className={`grid gap-3 mb-4 ${
+        canSeeMoney ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'
+      }`}>
+        <div className="card !p-3 sm:!p-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">
                 Items
               </div>
-              <div className="mt-1 text-2xl font-bold text-slate-800">{stats.count}</div>
+              <div className="mt-1 text-base sm:text-2xl font-bold text-slate-800 tabular-nums">
+                {stats.count}
+              </div>
             </div>
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-100">
-              <Package className="h-5 w-5" />
+            <div className="grid h-8 w-8 sm:h-10 sm:w-10 shrink-0 place-items-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+              <Package className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
           </div>
         </div>
 
         {canSeeMoney && (
-          <div className="card !p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-                  Total Stock Value
+          <div className="card !p-3 sm:!p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">
+                  Stock Value
                 </div>
-                <div className="mt-1 text-2xl font-bold text-emerald-700">
+                <div className="mt-1 text-base sm:text-2xl font-bold text-emerald-700 tabular-nums break-words leading-tight">
                   {money(stats.totalValue)}
                 </div>
               </div>
-              <div className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100">
-                <TrendingUp className="h-5 w-5" />
+              <div className="grid h-8 w-8 sm:h-10 sm:w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100">
+                <TrendingUp className="h-4 w-4 sm:h-5 sm:w-5" />
               </div>
             </div>
           </div>
         )}
 
-        <div className="card !p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-                Need Reorder
+        <div className="card !p-3 sm:!p-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">
+                Reorder
               </div>
-              <div className="mt-1 text-2xl font-bold text-amber-600">{stats.lowStock}</div>
+              <div className="mt-1 text-base sm:text-2xl font-bold text-amber-600 tabular-nums">
+                {stats.lowStock}
+              </div>
             </div>
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-amber-100">
-              <AlertTriangle className="h-5 w-5" />
+            <div className="grid h-8 w-8 sm:h-10 sm:w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-amber-100">
+              <AlertTriangle className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
           </div>
         </div>
       </div>
 
-      {/* ══════════════════════════════════════════════════════════════
-         TOOLBAR
-         ══════════════════════════════════════════════════════════════ */}
+      {/* Toolbar */}
       <div className="card mb-4 !p-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px]">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               className="input pl-10 pr-10"
@@ -513,10 +517,11 @@ export default function InventoryPage() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <ArrowUpDown className="h-4 w-4 text-slate-400" />
+          {/* Sort — compact on mobile */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <ArrowUpDown className="h-4 w-4 text-slate-400 hidden sm:block" />
             <select
-              className="input !py-2 !w-auto"
+              className="input !py-2 !w-auto text-[12px]"
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value as SortKey)}
             >
@@ -527,7 +532,7 @@ export default function InventoryPage() {
             </select>
             <button
               onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
-              className="btn-outline btn-sm"
+              className="btn-outline btn-sm shrink-0"
               title={sortDir === 'asc' ? 'Ascending' : 'Descending'}
             >
               {sortDir === 'asc' ? '↑' : '↓'}
@@ -536,9 +541,10 @@ export default function InventoryPage() {
 
           <button
             onClick={() => setShowFilters((v) => !v)}
-            className={`btn-outline ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}
+            className={`btn-outline shrink-0 ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}
           >
-            <Filter className="h-4 w-4" /> Filters
+            <Filter className="h-4 w-4" />
+            <span className="hidden sm:inline">Filters</span>
             {(outletFilter !== 'all' || stockFilter !== 'all') && (
               <span className="ml-1 h-2 w-2 rounded-full bg-sky-500" />
             )}
@@ -546,7 +552,7 @@ export default function InventoryPage() {
         </div>
 
         {showFilters && (
-          <div className="mt-3 grid sm:grid-cols-2 gap-3 border-t border-slate-100 pt-3">
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-100 pt-3">
             {manage && (
               <div>
                 <label className="label">Outlet</label>
@@ -579,17 +585,13 @@ export default function InventoryPage() {
           </div>
         )}
 
-        {(search || outletFilter !== 'all' || stockFilter !== 'all') && (
+        {hasActiveFilter && (
           <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
             <span>
               Showing <strong>{stats.count}</strong> of {items.length} items
             </span>
             <button
-              onClick={() => {
-                setSearch('');
-                setOutletFilter('all');
-                setStockFilter('all');
-              }}
+              onClick={clearAllFilters}
               className="text-sky-600 hover:text-sky-700 font-semibold"
             >
               Clear all filters
@@ -599,9 +601,9 @@ export default function InventoryPage() {
       </div>
 
       {/* ══════════════════════════════════════════════════════════════
-         INVENTORY TABLE
+         DESKTOP TABLE
          ══════════════════════════════════════════════════════════════ */}
-      <div className="card overflow-hidden !p-0">
+      <div className="hidden md:block card overflow-hidden !p-0">
         <div className="overflow-x-auto">
           <table className="table">
             <thead>
@@ -657,11 +659,7 @@ export default function InventoryPage() {
                       <td className="text-right">
                         <div className="flex justify-end gap-2 flex-wrap">
                           <button
-                            onClick={() => {
-                              setAdjusting({ ...i });
-                              setAdjustAmount(0);
-                              setAdjustReason('');
-                            }}
+                            onClick={() => openAdjust(i)}
                             className="btn-primary btn-sm"
                             title="Adjust stock"
                           >
@@ -722,6 +720,168 @@ export default function InventoryPage() {
         </div>
       </div>
 
+      {/* ══════════════════════════════════════════════════════════════
+         MOBILE CARDS
+         ══════════════════════════════════════════════════════════════ */}
+      <div className="md:hidden space-y-3">
+        {visibleItems.map((i) => {
+          const stockValue = Number(i.quantity) * Number(i.unit_cost);
+          const low = Number(i.quantity) <= Number(i.reorder_level);
+          const portions = i.total_portions != null
+            ? i.total_portions
+            : i.portions_per_unit
+              ? Number(i.quantity) * Number(i.portions_per_unit)
+              : null;
+
+          return (
+            <div key={i.id} className="card !p-0 overflow-hidden">
+              {/* Header */}
+              <div className="flex items-start gap-3 p-3.5">
+                <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ring-1 ${
+                  low ? 'bg-amber-50 text-amber-600 ring-amber-100'
+                      : 'bg-emerald-50 text-emerald-600 ring-emerald-100'
+                }`}>
+                  <Package className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-bold text-slate-900 leading-snug">
+                    {i.name}
+                  </div>
+                  {manage && (
+                    <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                      {outletName(i.outlet_id)}
+                    </div>
+                  )}
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    {i.portions_per_unit
+                      ? `${i.portions_per_unit} ${i.portion_unit || 'portion'}/${i.unit}`
+                      : 'No portion yield set'}
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  {low ? (
+                    <span className="badge-red inline-flex items-center gap-1 text-[9px]">
+                      <AlertTriangle className="h-2.5 w-2.5" /> Reorder
+                    </span>
+                  ) : (
+                    <span className="badge-green text-[9px]">OK</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Amounts grid */}
+              <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100">
+                <div className="px-3 py-2.5">
+                  <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                    Stock
+                  </div>
+                  <div className="text-[13px] font-bold text-slate-800 mt-0.5 tabular-nums">
+                    {num(i.quantity)} {i.unit}
+                  </div>
+                  {portions != null && (
+                    <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                      ≈ {num(portions)} {i.portion_unit || 'portions'}
+                    </div>
+                  )}
+                </div>
+                {canSeeMoney ? (
+                  <div className="px-3 py-2.5 text-right">
+                    <div className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
+                      Stock Value
+                    </div>
+                    <div className="text-[13px] font-bold text-emerald-700 mt-0.5 tabular-nums">
+                      {money(stockValue)}
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                      {money(i.unit_cost)}/{i.unit}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="px-3 py-2.5 text-right">
+                    <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                      Reorder at
+                    </div>
+                    <div className="text-[13px] font-bold text-slate-800 mt-0.5 tabular-nums">
+                      {num(i.reorder_level)} {i.unit}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Actions */}
+              {manage ? (
+                <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                  <button
+                    onClick={() => openAdjust(i)}
+                    className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-sky-600 active:bg-sky-700 transition"
+                  >
+                    <TrendingUp className="h-3.5 w-3.5" /> Adjust
+                  </button>
+                  <button
+                    onClick={() => setEditing({ ...i })}
+                    className="flex items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition shrink-0"
+                    title="Edit"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => requestDelete(i)}
+                    className="flex items-center justify-center rounded-lg border border-red-200 bg-white px-3 py-2 text-[11px] font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 transition shrink-0"
+                    title="Delete"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100">
+                  <div className="px-3 py-2.5">
+                    <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                      Reorder Level
+                    </div>
+                    <div className="text-[12px] font-semibold text-slate-700 mt-0.5 tabular-nums">
+                      {num(i.reorder_level)} {i.unit}
+                    </div>
+                  </div>
+                  <div className="px-3 py-2.5 text-right">
+                    <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                      Status
+                    </div>
+                    <div className={`text-[12px] font-bold mt-0.5 ${
+                      low ? 'text-amber-700' : 'text-emerald-700'
+                    }`}>
+                      {low ? 'Needs reorder' : 'Healthy'}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {!visibleItems.length && !loading && (
+          <div className="card py-14 text-center text-slate-400">
+            <Package className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+            <div className="text-[12px] font-semibold text-slate-600">
+              {items.length
+                ? 'No items match the current filters.'
+                : 'No inventory items yet.'}
+            </div>
+            {manage && !items.length && (
+              <button onClick={openCreateModal} className="btn-primary mt-4 inline-flex">
+                <Plus className="h-4 w-4" /> Add first item
+              </button>
+            )}
+          </div>
+        )}
+
+        {loading && !items.length && (
+          <div className="card py-14 text-center">
+            <Loader2 className="h-6 w-6 animate-spin mx-auto text-sky-500" />
+            <div className="text-[12px] text-slate-500 mt-2">Loading inventory…</div>
+          </div>
+        )}
+      </div>
+
       {/* ════════════════════════════════════════════════════════════════
          EDIT MODAL
          ════════════════════════════════════════════════════════════════ */}
@@ -759,7 +919,7 @@ export default function InventoryPage() {
               )}
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Item Name</label>
                 <input
@@ -783,13 +943,14 @@ export default function InventoryPage() {
               <strong>Portion yield:</strong> how many portions you get from 1 unit. e.g. 1 kg beef → 4 portions → enter <code>4</code>. Leave blank if portions = units.
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Portions per Unit</label>
                 <input
                   type="number"
                   step="0.01"
-                  className="input"
+                  inputMode="decimal"
+                  className="input tabular-nums"
                   placeholder="e.g. 4"
                   value={editing.portions_per_unit ?? ''}
                   onChange={(e) =>
@@ -811,13 +972,14 @@ export default function InventoryPage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
               <div>
                 <label className="label">Quantity on Hand</label>
                 <input
                   type="number"
                   step="0.01"
-                  className="input"
+                  inputMode="decimal"
+                  className="input tabular-nums"
                   value={editing.quantity}
                   onChange={(e) =>
                     setEditing({ ...editing, quantity: Number(e.target.value) || 0 })
@@ -832,7 +994,8 @@ export default function InventoryPage() {
                 <input
                   type="number"
                   step="0.01"
-                  className="input"
+                  inputMode="decimal"
+                  className="input tabular-nums"
                   value={editing.reorder_level}
                   onChange={(e) =>
                     setEditing({ ...editing, reorder_level: Number(e.target.value) || 0 })
@@ -844,7 +1007,8 @@ export default function InventoryPage() {
                 <input
                   type="number"
                   step="0.01"
-                  className="input"
+                  inputMode="decimal"
+                  className="input tabular-nums"
                   value={editing.unit_cost}
                   onChange={(e) =>
                     setEditing({ ...editing, unit_cost: Number(e.target.value) || 0 })
@@ -853,11 +1017,11 @@ export default function InventoryPage() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditing(null)} className="btn-outline">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditing(null)} className="btn-outline w-full sm:w-auto">
                 Cancel
               </button>
-              <button onClick={saveEdit} disabled={saving} className="btn-primary">
+              <button onClick={saveEdit} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save Changes'}
               </button>
             </div>
@@ -866,7 +1030,7 @@ export default function InventoryPage() {
       </Modal>
 
       {/* ════════════════════════════════════════════════════════════════
-         CREATE MODAL — with sharing info
+         CREATE MODAL
          ════════════════════════════════════════════════════════════════ */}
       <Modal
         open={!!creating}
@@ -896,7 +1060,7 @@ export default function InventoryPage() {
               </p>
             </div>
 
-            {/* ★ Sharing preview */}
+            {/* Sharing preview */}
             {creating.outlet_id ? (
               <div
                 className={`rounded-xl p-3 ring-1 flex items-start gap-2 ${
@@ -909,9 +1073,7 @@ export default function InventoryPage() {
                   <>
                     <Users className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
                     <div className="text-xs">
-                      <div className="font-semibold text-emerald-800">
-                        Shared stock
-                      </div>
+                      <div className="font-semibold text-emerald-800">Shared stock</div>
                       <div className="text-emerald-700 mt-0.5">
                         This item will be visible to:{' '}
                         <strong>{outletName(creating.outlet_id)}</strong>
@@ -927,9 +1089,7 @@ export default function InventoryPage() {
                   <>
                     <Lock className="h-4 w-4 text-slate-500 mt-0.5 shrink-0" />
                     <div className="text-xs">
-                      <div className="font-semibold text-slate-700">
-                        Not shared
-                      </div>
+                      <div className="font-semibold text-slate-700">Not shared</div>
                       <div className="text-slate-600 mt-0.5">
                         This item will only be visible to{' '}
                         <strong>{outletName(creating.outlet_id)}</strong>.
@@ -947,7 +1107,7 @@ export default function InventoryPage() {
               </div>
             )}
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Item Name</label>
                 <input
@@ -969,13 +1129,14 @@ export default function InventoryPage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Portions per Unit (optional)</label>
                 <input
                   type="number"
                   step="0.01"
-                  className="input"
+                  inputMode="decimal"
+                  className="input tabular-nums"
                   placeholder="e.g. 4"
                   value={creating.portions_per_unit ?? ''}
                   onChange={(e) =>
@@ -997,13 +1158,14 @@ export default function InventoryPage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
               <div>
                 <label className="label">Opening Quantity</label>
                 <input
                   type="number"
                   step="0.01"
-                  className="input"
+                  inputMode="decimal"
+                  className="input tabular-nums"
                   value={creating.quantity ?? 0}
                   onChange={(e) =>
                     setCreating({ ...creating, quantity: Number(e.target.value) || 0 })
@@ -1015,7 +1177,8 @@ export default function InventoryPage() {
                 <input
                   type="number"
                   step="0.01"
-                  className="input"
+                  inputMode="decimal"
+                  className="input tabular-nums"
                   value={creating.reorder_level ?? 0}
                   onChange={(e) =>
                     setCreating({ ...creating, reorder_level: Number(e.target.value) || 0 })
@@ -1027,7 +1190,8 @@ export default function InventoryPage() {
                 <input
                   type="number"
                   step="0.01"
-                  className="input"
+                  inputMode="decimal"
+                  className="input tabular-nums"
                   value={creating.unit_cost ?? 0}
                   onChange={(e) =>
                     setCreating({ ...creating, unit_cost: Number(e.target.value) || 0 })
@@ -1036,11 +1200,11 @@ export default function InventoryPage() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setCreating(null)} className="btn-outline">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setCreating(null)} className="btn-outline w-full sm:w-auto">
                 Cancel
               </button>
-              <button onClick={saveNew} disabled={saving} className="btn-primary">
+              <button onClick={saveNew} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Add Item'}
               </button>
             </div>
@@ -1069,7 +1233,9 @@ export default function InventoryPage() {
               </div>
               <div className="mt-1 text-sm text-slate-700">
                 Current stock:{' '}
-                <strong>{num(adjusting.quantity)} {adjusting.unit}</strong>
+                <strong className="tabular-nums">
+                  {num(adjusting.quantity)} {adjusting.unit}
+                </strong>
               </div>
             </div>
 
@@ -1081,31 +1247,32 @@ export default function InventoryPage() {
                 <button
                   type="button"
                   onClick={() => setAdjustAmount((v) => -Math.abs(v || 0))}
-                  className={`flex-1 rounded-xl border-2 px-3 py-2.5 text-sm font-semibold transition ${
+                  className={`flex-1 rounded-xl border-2 px-3 py-3 text-[12px] sm:text-sm font-semibold transition flex items-center justify-center gap-1 ${
                     adjustAmount < 0
                       ? 'border-red-400 bg-red-50 text-red-700'
                       : 'border-slate-200 bg-white text-slate-700 hover:border-red-300'
                   }`}
                 >
-                  <TrendingDown className="inline h-4 w-4 mr-1" /> Remove
+                  <TrendingDown className="h-4 w-4" /> Remove
                 </button>
                 <button
                   type="button"
                   onClick={() => setAdjustAmount((v) => Math.abs(v || 0))}
-                  className={`flex-1 rounded-xl border-2 px-3 py-2.5 text-sm font-semibold transition ${
+                  className={`flex-1 rounded-xl border-2 px-3 py-3 text-[12px] sm:text-sm font-semibold transition flex items-center justify-center gap-1 ${
                     adjustAmount > 0
                       ? 'border-emerald-400 bg-emerald-50 text-emerald-700'
                       : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300'
                   }`}
                 >
-                  <TrendingUp className="inline h-4 w-4 mr-1" /> Add
+                  <TrendingUp className="h-4 w-4" /> Add
                 </button>
               </div>
               <input
                 type="number"
                 step="0.01"
                 min={0}
-                className="input mt-3"
+                inputMode="decimal"
+                className="input mt-3 text-right tabular-nums"
                 placeholder="e.g. 5"
                 value={Math.abs(adjustAmount) || ''}
                 onChange={(e) => {
@@ -1116,11 +1283,11 @@ export default function InventoryPage() {
               <div className="mt-2 text-sm text-slate-600">
                 New stock will be:{' '}
                 <strong
-                  className={
+                  className={`tabular-nums ${
                     Number(adjusting.quantity) + adjustAmount < 0
                       ? 'text-red-600'
                       : 'text-emerald-700'
-                  }
+                  }`}
                 >
                   {num(Number(adjusting.quantity) + adjustAmount)} {adjusting.unit}
                 </strong>
@@ -1137,14 +1304,14 @@ export default function InventoryPage() {
               />
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
               <button
                 onClick={() => {
                   setAdjusting(null);
                   setAdjustAmount(0);
                   setAdjustReason('');
                 }}
-                className="btn-outline"
+                className="btn-outline w-full sm:w-auto"
               >
                 Cancel
               </button>
@@ -1155,7 +1322,7 @@ export default function InventoryPage() {
                   !adjustAmount ||
                   Number(adjusting.quantity) + adjustAmount < 0
                 }
-                className="btn-primary"
+                className="btn-primary w-full sm:w-auto"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Apply Adjustment'}
               </button>
@@ -1190,24 +1357,24 @@ export default function InventoryPage() {
               <p className="text-sm text-slate-600 pt-1">{confirm.message}</p>
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
               <button
                 onClick={() => setConfirm(null)}
                 disabled={confirmBusy}
-                className="btn-outline"
+                className="btn-outline w-full sm:w-auto"
               >
                 Cancel
               </button>
               <button
                 onClick={runConfirm}
                 disabled={confirmBusy}
-                className={
+                className={`w-full sm:w-auto ${
                   confirm.variant === 'danger'
                     ? 'btn-danger'
                     : confirm.variant === 'success'
                       ? 'btn-success'
                       : 'btn-primary'
-                }
+                }`}
               >
                 {confirmBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : confirm.confirmLabel}
               </button>

@@ -229,8 +229,12 @@ class AuthController extends Controller
        FORGOT PASSWORD
        ─────────────────────────────────────────────────────────────────
        Sends a reset link to the user's registered email.
-       Responds the same way whether the email exists or not, to
-       prevent user enumeration.
+       Responds identically whether the email exists or not, to prevent
+       user enumeration.
+
+       NOTE: The reset link is emailed only. It is NEVER returned in
+       the response — even in local/dev — so the endpoint behaves like
+       a production-grade password reset flow.
        ══════════════════════════════════════════════════════════════════ */
     public function forgotPassword(Request $request)
     {
@@ -244,6 +248,7 @@ class AuthController extends Controller
             'message' => 'If that email is registered, a reset link has been sent.',
         ];
 
+        /* Always respond the same way to avoid leaking account existence */
         if (!$user || !$user->is_active) {
             return response()->json($genericResponse);
         }
@@ -259,7 +264,7 @@ class AuthController extends Controller
             ]
         );
 
-        /* ★ Build the reset URL against the FRONTEND, not the backend */
+        /* Build the reset URL against the FRONTEND, not the backend */
         $frontendUrl = rtrim(
             config('app.frontend_url', env('FRONTEND_URL', env('APP_URL'))),
             '/'
@@ -275,14 +280,11 @@ class AuthController extends Controller
             );
         } catch (\Throwable $e) {
             Log::error('Password reset mail failed: ' . $e->getMessage());
+            /* Still return the generic response — the user can retry
+               and we log for the sysadmin. */
         }
 
-        $response = $genericResponse;
-        if (app()->environment('local')) {
-            $response['reset_link'] = $resetUrl;
-        }
-
-        return response()->json($response);
+        return response()->json($genericResponse);
     }
 
     /* ══════════════════════════════════════════════════════════════════

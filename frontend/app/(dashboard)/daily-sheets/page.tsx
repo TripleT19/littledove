@@ -11,6 +11,7 @@ import {
   Loader2, Eye, Trash2, Pencil, Check, X, AlertTriangle,
   CheckCircle2, Circle, Sun, Moon, RotateCcw, Info, Store, RefreshCw,
   HelpCircle, ArrowUpCircle, ShieldCheck, ClipboardList, Package, Lock,
+  ChevronDown,
 } from 'lucide-react';
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -60,10 +61,6 @@ interface ConfirmAction {
 }
 
 const FOOD_OUTLET_TYPES = ['cafe', 'restaurant', 'bakery'];
-
-const ROLE_LEVEL: Record<string, number> = {
-  admin: 5, coo: 4, manager: 3, chef: 2, baker: 2, driver: 1, customer: 0,
-};
 
 /* ══════════════════════════════════════════════════════════════════════
    PAGE
@@ -176,14 +173,11 @@ export default function DailySheetsPage() {
   const isCOO = user?.role === 'coo';
   const isAdminUser = user?.role === 'admin';
   const isSeniorReviewer = isCOO || isAdminUser;
-
-  /* Chefs/Bakers take & close directly. Managers/COO/Admin get a confirm modal. */
   const needsConfirmation = !isChef;
 
   /* ══════════════════════════════════════════════════════════════════
      HELPERS
      ══════════════════════════════════════════════════════════════════ */
-  /* ✅ Consistent US formatting — no more 1,66,000 */
   const money = fmtMoney;
   const num = fmtNum;
 
@@ -306,7 +300,6 @@ export default function DailySheetsPage() {
     }
   };
 
-  /* Managers get a confirmation modal first */
   const openTakeModal = (sheetToEdit?: any) => {
     if (needsConfirmation && !sheetToEdit) {
       setConfirm({
@@ -334,7 +327,6 @@ export default function DailySheetsPage() {
       return;
     }
 
-    /* Chef or Edit mode → open directly */
     setTakeEditingId(sheetToEdit ? sheetToEdit.id : null);
     setTakeOpen(true);
     setTakeLines([]);
@@ -416,7 +408,6 @@ export default function DailySheetsPage() {
   };
 
   const saveTake = async () => {
-    /* Manager confirmation on save */
     if (needsConfirmation) {
       const count = takeLines.filter((l) => l.selected && l.input_value > 0).length;
       setConfirm({
@@ -478,7 +469,6 @@ export default function DailySheetsPage() {
     void loadCloseData(sheet);
   };
 
-  /* When USED changes → left is auto-derived (never edited directly) */
   const setUsed = (i: number, v: number) => {
     setCloseLines((ls) =>
       ls.map((l, idx) => {
@@ -706,6 +696,8 @@ export default function DailySheetsPage() {
     }
   };
 
+  const selectedCount = takeLines.filter((l) => l.selected && l.input_value > 0).length;
+
   /* ══════════════════════════════════════════════════════════════════
      RENDER
      ══════════════════════════════════════════════════════════════════ */
@@ -716,24 +708,18 @@ export default function DailySheetsPage() {
         subtitle="Take items in the morning · Close the day in the evening · Manager approval"
         action={
           <div className="flex gap-2 flex-wrap">
-            <button
-              onClick={loadSheets}
-              disabled={listLoading}
-              className="btn-outline"
-            >
-              {listLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <RefreshCw className="h-4 w-4" />
-              )}
-              Refresh
+            <button onClick={loadSheets} disabled={listLoading} className="btn-outline">
+              {listLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             <button
               className="btn-accent"
               onClick={() => openTakeModal()}
               disabled={!foodOutlets.length}
             >
-              <Sun className="h-4 w-4" /> Take Items
+              <Sun className="h-4 w-4" />
+              <span className="hidden sm:inline">Take Items</span>
+              <span className="sm:hidden">Take</span>
             </button>
           </div>
         }
@@ -742,24 +728,25 @@ export default function DailySheetsPage() {
       {/* Context banner */}
       {user?.outlet_id != null && isChef && (
         <div className="card mb-4 flex items-center gap-3 text-sm text-slate-700 !py-3">
-          <Store className="h-4 w-4 text-sky-500" />
-          <span>
-            You are working at <strong>{outletName(user.outlet_id)}</strong>
-          </span>
+          <Store className="h-4 w-4 text-sky-500 shrink-0" />
+          <span>You are working at <strong>{outletName(user.outlet_id)}</strong></span>
         </div>
       )}
 
       {isManager && (
-        <div className="card mb-4 flex items-center gap-3 text-sm text-slate-700 !py-3">
-          <Info className="h-4 w-4 text-amber-500" />
+        <div className="card mb-4 flex items-start gap-3 text-sm text-slate-700 !py-3">
+          <Info className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
           <span>
-            Taking items and closing days is normally done by the chef or baker. Your actions will require confirmation.
+            Taking items and closing days is normally done by the chef or baker.
+            Your actions will require confirmation.
           </span>
         </div>
       )}
 
-      {/* ── Sheets list ── */}
-      <div className="card overflow-hidden !p-0">
+      {/* ══════════════════════════════════════════════════════════════
+         SHEETS — desktop table
+         ══════════════════════════════════════════════════════════════ */}
+      <div className="hidden md:block card overflow-hidden !p-0">
         <div className="overflow-x-auto">
           <table className="table">
             <thead>
@@ -787,9 +774,7 @@ export default function DailySheetsPage() {
                   </td>
                   <td>
                     <div className="flex flex-col gap-1 items-start">
-                      <span className={statusBadge(s.status)}>
-                        {statusLabel(s.status)}
-                      </span>
+                      <span className={statusBadge(s.status)}>{statusLabel(s.status)}</span>
                       {s.escalated_at && (
                         <span className="badge-purple inline-flex items-center gap-1 text-[10px]">
                           <ArrowUpCircle className="h-3 w-3" /> Escalated
@@ -804,45 +789,26 @@ export default function DailySheetsPage() {
                   </td>
                   <td className="text-right">
                     <div className="flex justify-end gap-2 flex-wrap">
-                      <button
-                        onClick={() => viewSheet(s.id)}
-                        className="btn-outline btn-sm"
-                      >
+                      <button onClick={() => viewSheet(s.id)} className="btn-outline btn-sm">
                         <Eye className="h-3 w-3" /> View
                       </button>
-
                       {s.status === 'open' && (
                         <>
-                          <button
-                            onClick={() => openCloseModal(s)}
-                            className="btn-primary btn-sm"
-                          >
+                          <button onClick={() => openCloseModal(s)} className="btn-primary btn-sm">
                             <Moon className="h-3 w-3" /> Close Day
                           </button>
-                          <button
-                            onClick={() => openTakeModal(s)}
-                            className="btn-outline btn-sm"
-                            title="Edit taken items"
-                          >
+                          <button onClick={() => openTakeModal(s)} className="btn-outline btn-sm" title="Edit taken items">
                             <Pencil className="h-3 w-3" />
                           </button>
                         </>
                       )}
-
                       {s.status === 'rejected' && isChef && (
-                        <button
-                          onClick={() => requestReopen(s.id)}
-                          className="btn-primary btn-sm"
-                        >
+                        <button onClick={() => requestReopen(s.id)} className="btn-primary btn-sm">
                           <RotateCcw className="h-3 w-3" /> Reopen
                         </button>
                       )}
-
                       {s.status !== 'approved' && (
-                        <button
-                          onClick={() => requestDelete(s.id)}
-                          className="btn-danger btn-sm"
-                        >
+                        <button onClick={() => requestDelete(s.id)} className="btn-danger btn-sm">
                           <Trash2 className="h-3 w-3" />
                         </button>
                       )}
@@ -874,6 +840,126 @@ export default function DailySheetsPage() {
         </div>
       </div>
 
+      {/* ══════════════════════════════════════════════════════════════
+         SHEETS — mobile cards
+         ══════════════════════════════════════════════════════════════ */}
+      <div className="md:hidden space-y-3">
+        {sheets.map((s: any) => (
+          <div key={s.id} className="card !p-0 overflow-hidden">
+            <div className="p-3.5">
+              <div className="flex items-start justify-between gap-2 mb-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-bold text-slate-900 truncate">
+                    {fmtDate(s.sheet_date)}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                    {outletName(s.outlet_id, s.outlet?.name)}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {s.preparer?.full_name || '—'}
+                  </div>
+                </div>
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <span className={statusBadge(s.status)}>{statusLabel(s.status)}</span>
+                  {s.escalated_at && (
+                    <span className="badge-purple inline-flex items-center gap-1 text-[9px]">
+                      <ArrowUpCircle className="h-2.5 w-2.5" /> Escalated
+                    </span>
+                  )}
+                  {s.overridden_at && (
+                    <span className="badge-purple inline-flex items-center gap-1 text-[9px]">
+                      <ShieldCheck className="h-2.5 w-2.5" /> Overridden
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <div className="text-[9px] uppercase tracking-wider text-sky-700 font-bold">
+                    Taken Value
+                  </div>
+                  <div className="text-[13px] font-bold text-sky-700 mt-0.5 tabular-nums">
+                    {money(s.total_taken_value)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
+                    Revenue
+                  </div>
+                  <div className="text-[13px] font-bold text-emerald-700 mt-0.5 tabular-nums">
+                    {money(s.total_revenue)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Action row */}
+            <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+              <button
+                onClick={() => viewSheet(s.id)}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition"
+              >
+                <Eye className="h-3.5 w-3.5" /> View
+              </button>
+
+              {s.status === 'open' && (
+                <>
+                  <button
+                    onClick={() => openTakeModal(s)}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition"
+                    title="Edit taken items"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => openCloseModal(s)}
+                    className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-2.5 py-2 text-[11px] font-semibold text-white hover:bg-sky-600 active:bg-sky-700 transition"
+                  >
+                    <Moon className="h-3.5 w-3.5" /> Close
+                  </button>
+                </>
+              )}
+
+              {s.status === 'rejected' && isChef && (
+                <button
+                  onClick={() => requestReopen(s.id)}
+                  className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-2.5 py-2 text-[11px] font-semibold text-white hover:bg-sky-600 active:bg-sky-700 transition"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Reopen
+                </button>
+              )}
+
+              {s.status !== 'approved' && (
+                <button
+                  onClick={() => requestDelete(s.id)}
+                  className="flex items-center justify-center rounded-lg border border-red-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 transition shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+
+        {!sheets.length && !listLoading && (
+          <div className="card py-14 text-center text-slate-400">
+            <ClipboardList className="h-10 w-10 mx-auto mb-3 text-slate-300" />
+            <div className="font-medium text-slate-500 text-[13px]">No daily sheets yet</div>
+            <div className="text-[11px] mt-1">
+              Click <strong>Take</strong> to record the first take.
+            </div>
+          </div>
+        )}
+
+        {listLoading && !sheets.length && (
+          <div className="card py-14 text-center">
+            <Loader2 className="h-6 w-6 animate-spin mx-auto text-sky-500" />
+            <div className="text-xs text-slate-500 mt-2">Loading sheets…</div>
+          </div>
+        )}
+      </div>
+
       {/* ════════════════════════════════════════════════════════════════
          TAKE MODAL
          ════════════════════════════════════════════════════════════════ */}
@@ -884,8 +970,8 @@ export default function DailySheetsPage() {
         maxWidth="max-w-6xl"
       >
         {!takeEditingId && (
-          <div className="grid sm:grid-cols-3 gap-4 mb-4">
-            <div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 mb-4">
+            <div className="col-span-2 sm:col-span-1">
               <label className="label">Outlet</label>
               <select
                 className="input"
@@ -907,7 +993,7 @@ export default function DailySheetsPage() {
                 onChange={(e) => setTakeDate(e.target.value)}
               />
             </div>
-            <div className="flex items-end">
+            <div className="col-span-2 sm:col-span-1 flex items-end">
               <button
                 onClick={() => loadTakeData(takeOutlet)}
                 disabled={takeLoading}
@@ -916,7 +1002,7 @@ export default function DailySheetsPage() {
                 {takeLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <><RefreshCw className="h-4 w-4" /> Reload Inventory</>
+                  <><RefreshCw className="h-4 w-4" /> Reload</>
                 )}
               </button>
             </div>
@@ -933,9 +1019,7 @@ export default function DailySheetsPage() {
         {inventorySourceName && !takeEditingId && (
           <div className="rounded-xl bg-sky-50 p-3 text-xs text-sky-800 ring-1 ring-sky-100 mb-4 flex items-start gap-2">
             <Info className="h-4 w-4 mt-0.5 shrink-0" />
-            <span>
-              Stock drawn from <strong>{inventorySourceName}</strong> (shared inventory).
-            </span>
+            <span>Stock drawn from <strong>{inventorySourceName}</strong> (shared inventory).</span>
           </div>
         )}
 
@@ -947,12 +1031,13 @@ export default function DailySheetsPage() {
         )}
 
         {!takeError && !takeEditingId && (
-          <div className="rounded-xl bg-sky-50 p-3 text-xs text-sky-800 ring-1 ring-sky-100 mb-4">
+          <div className="rounded-xl bg-sky-50 p-3 text-xs text-sky-800 ring-1 ring-sky-100 mb-4 hidden md:block">
             Tick items you took today. Enter in <strong>kg/pcs</strong> or <strong>portions</strong> — tap the unit chip to switch.
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        {/* ══ DESKTOP table ══ */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="table">
             <thead>
               <tr>
@@ -975,15 +1060,9 @@ export default function DailySheetsPage() {
                 const takenValue = takenBase * l.portions_per_unit * l.price;
 
                 return (
-                  <tr
-                    key={l.inventory_item_id}
-                    className={l.selected ? 'bg-sky-50/40' : ''}
-                  >
+                  <tr key={l.inventory_item_id} className={l.selected ? 'bg-sky-50/40' : ''}>
                     <td>
-                      <button
-                        onClick={() => updateTakeLine(i, { selected: !l.selected })}
-                        className="p-1"
-                      >
+                      <button onClick={() => updateTakeLine(i, { selected: !l.selected })} className="p-1">
                         {l.selected ? (
                           <CheckCircle2 className="h-5 w-5 text-emerald-600" />
                         ) : (
@@ -1025,9 +1104,7 @@ export default function DailySheetsPage() {
                       )}
                     </td>
                     <td className="text-right font-semibold text-sky-700">
-                      {l.selected
-                        ? <> = {num(otherDisplay)} {otherUnit === 'qty' ? l.unit : l.portion_unit}</>
-                        : <span className="text-slate-400">—</span>}
+                      {l.selected ? <> = {num(otherDisplay)} {otherUnit === 'qty' ? l.unit : l.portion_unit}</> : <span className="text-slate-400">—</span>}
                     </td>
                     <td className="text-right font-semibold text-brand-700">
                       {l.selected ? (
@@ -1076,21 +1153,155 @@ export default function DailySheetsPage() {
           </table>
         </div>
 
-        {takeLines.some((l) => l.selected && l.input_value > 0) && (
-          <div className="mt-5 grid sm:grid-cols-2 gap-4 border-t border-slate-100 pt-4">
-            <div>
-              <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold">
-                Items Selected
-              </div>
-              <div className="text-xl font-bold text-slate-800">
-                {takeLines.filter((l) => l.selected && l.input_value > 0).length}
+        {/* ══ MOBILE cards ══ */}
+        <div className="md:hidden space-y-2.5">
+          {takeLoading && (
+            <div className="py-10 text-center">
+              <Loader2 className="h-6 w-6 animate-spin text-sky-500 mx-auto" />
+              <div className="mt-2 text-xs text-slate-500">
+                Loading inventory for {outletName(takeOutlet)}…
               </div>
             </div>
+          )}
+
+          {!takeLoading && !takeLines.length && !takeError && (
+            <div className="py-10 text-center text-slate-400">
+              <Package className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+              <div className="text-[12px]">Nothing to show.</div>
+            </div>
+          )}
+
+          {takeLines.map((l, i) => {
+            const takenBase = toBase(l.input_value, l.input_unit, l.portions_per_unit);
+            const remainingBase = Math.max(0, l.stock_qty - (l.selected ? takenBase : 0));
+            const otherUnit: InputUnit = l.input_unit === 'qty' ? 'portions' : 'qty';
+            const otherDisplay = otherValue(l.input_value, l.input_unit, l.portions_per_unit);
+            const takenValue = takenBase * l.portions_per_unit * l.price;
+
+            return (
+              <div
+                key={l.inventory_item_id}
+                className={`rounded-xl border-2 overflow-hidden transition ${
+                  l.selected ? 'border-sky-300 bg-sky-50/40' : 'border-slate-200 bg-white'
+                }`}
+              >
+                {/* Header with checkbox */}
+                <button
+                  onClick={() => updateTakeLine(i, { selected: !l.selected })}
+                  className="w-full flex items-start gap-3 p-3 text-left active:bg-slate-50"
+                >
+                  <div className="pt-0.5 shrink-0">
+                    {l.selected ? (
+                      <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                    ) : (
+                      <Circle className="h-5 w-5 text-slate-300" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-semibold text-slate-900">{l.name}</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      {l.portions_per_unit} {l.portion_unit}/{l.unit}
+                    </div>
+                  </div>
+                  {l.has_price && l.price > 0 ? (
+                    <div className="text-[10px] font-bold text-emerald-700 whitespace-nowrap shrink-0">
+                      {money(l.price)}/{l.portion_unit}
+                    </div>
+                  ) : (
+                    <span className="badge-red text-[9px] shrink-0">no price</span>
+                  )}
+                </button>
+
+                {/* Selected — show input + calcs */}
+                {l.selected && (
+                  <div className="px-3 pb-3 space-y-2.5 border-t border-sky-100 pt-3">
+                    {/* Stock */}
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500">In stock</span>
+                      <span className="font-semibold text-slate-800 tabular-nums">
+                        {num(l.stock_qty)} {l.unit} · {num(l.stock_portions)} {l.portion_unit}
+                      </span>
+                    </div>
+
+                    {/* Amount input */}
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold mb-1.5">
+                        Amount Taken
+                      </div>
+                      <div className="flex items-stretch gap-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          inputMode="decimal"
+                          className="input !py-2.5 text-right tabular-nums flex-1"
+                          value={l.input_value}
+                          onChange={(e) => updateTakeLine(i, { input_value: +e.target.value || 0 })}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => toggleTakeUnit(i)}
+                          className="shrink-0 rounded-lg border-2 border-slate-200 bg-white px-3 py-2 text-[11px] font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 active:bg-sky-50 transition"
+                        >
+                          {l.input_unit === 'qty' ? l.unit : l.portion_unit}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Equals / Remaining */}
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div className="rounded-lg bg-sky-50 ring-1 ring-sky-100 px-2.5 py-2">
+                        <div className="text-[9px] uppercase tracking-wider text-sky-700 font-bold">
+                          Equals
+                        </div>
+                        <div className="font-bold text-sky-800 mt-0.5 tabular-nums">
+                          {num(otherDisplay)} {otherUnit === 'qty' ? l.unit : l.portion_unit}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-brand-50 ring-1 ring-brand-100 px-2.5 py-2">
+                        <div className="text-[9px] uppercase tracking-wider text-brand-700 font-bold">
+                          Remaining
+                        </div>
+                        <div className="font-bold text-brand-800 mt-0.5 tabular-nums">
+                          {num(remainingBase)} {l.unit}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Taken value */}
+                    {l.price > 0 && l.input_value > 0 && (
+                      <div className="flex items-center justify-between pt-2 border-t border-sky-100">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">
+                          Taken Value
+                        </span>
+                        <span className="text-[13px] font-bold text-emerald-700 tabular-nums">
+                          {money(takenValue)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Summary */}
+        {selectedCount > 0 && (
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 border-t border-slate-100 pt-4">
             <div>
-              <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold">
+              <div className="text-[10px] sm:text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                Items Selected
+              </div>
+              <div className="text-lg sm:text-xl font-bold text-slate-800 tabular-nums">
+                {selectedCount}
+              </div>
+            </div>
+            <div className="text-right sm:text-left">
+              <div className="text-[10px] sm:text-xs uppercase tracking-wider text-slate-500 font-semibold">
                 Total Taken Value
               </div>
-              <div className="text-xl font-bold text-emerald-700">
+              <div className="text-lg sm:text-xl font-bold text-emerald-700 tabular-nums">
                 {money(
                   takeLines
                     .filter((l) => l.selected)
@@ -1104,25 +1315,26 @@ export default function DailySheetsPage() {
           </div>
         )}
 
-        <div className="mt-6 flex items-center justify-between gap-3">
-          <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-            <Info className="h-3 w-3" /> Working on {outletName(takeOutlet)}
+        {/* Actions */}
+        <div className="mt-6 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="text-[11px] text-slate-500 flex items-center gap-1.5 justify-center sm:justify-start">
+            <Info className="h-3 w-3 shrink-0" /> Working on {outletName(takeOutlet)}
           </div>
           <div className="flex gap-2">
-            <button onClick={() => setTakeOpen(false)} className="btn-outline">
+            <button onClick={() => setTakeOpen(false)} className="btn-outline flex-1 sm:flex-initial">
               Cancel
             </button>
             <button
               onClick={saveTake}
-              disabled={takeSaving || !takeLines.some((l) => l.selected && l.input_value > 0)}
-              className="btn-primary"
+              disabled={takeSaving || selectedCount === 0}
+              className="btn-primary flex-1 sm:flex-initial"
             >
               {takeSaving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : takeEditingId ? (
                 <><Check className="h-4 w-4" /> Save Changes</>
               ) : (
-                <><Sun className="h-4 w-4" /> Save Taken Items</>
+                <><Sun className="h-4 w-4" /> Save Taken</>
               )}
             </button>
           </div>
@@ -1143,7 +1355,8 @@ export default function DailySheetsPage() {
           <strong> taken − used</strong>. Leftovers are returned to inventory.
         </div>
 
-        <div className="overflow-x-auto">
+        {/* ══ DESKTOP table ══ */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="table">
             <thead>
               <tr>
@@ -1204,7 +1417,6 @@ export default function DailySheetsPage() {
                     <td className="text-right text-sky-700 font-semibold">
                       = {num(usedOther)} {otherLabel}
                     </td>
-                    {/* ✅ LEFT is read-only — auto-computed */}
                     <td className="text-right">
                       <div className="inline-flex flex-col items-end gap-1">
                         <div className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-sm font-semibold text-slate-700">
@@ -1237,12 +1449,119 @@ export default function DailySheetsPage() {
           </table>
         </div>
 
+        {/* ══ MOBILE cards ══ */}
+        <div className="md:hidden space-y-2.5">
+          {closeLines.map((l, i) => {
+            const balanced = isRowBalanced(l);
+            const usedBase = toBase(l.used_input, l.input_unit, l.portions_per_unit);
+            const leftBase = toBase(l.left_input, l.input_unit, l.portions_per_unit);
+            const diff = l.taken_qty - (usedBase + leftBase);
+            const unitLabel = l.input_unit === 'qty' ? l.unit : l.portion_unit;
+            const otherLabel = l.input_unit === 'qty' ? l.portion_unit : l.unit;
+            const usedOther = otherValue(l.used_input, l.input_unit, l.portions_per_unit);
+            const leftOther = otherValue(l.left_input, l.input_unit, l.portions_per_unit);
+            const revenue = usedBase * l.portions_per_unit * l.price;
+
+            return (
+              <div
+                key={l.id}
+                className={`rounded-xl border-2 overflow-hidden ${
+                  balanced ? 'border-emerald-200 bg-white' : 'border-red-200 bg-red-50/40'
+                }`}
+              >
+                {/* Header */}
+                <div className="flex items-start justify-between gap-2 p-3 border-b border-slate-100">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-semibold text-slate-900">{l.name}</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      {l.portions_per_unit} {l.portion_unit}/{l.unit}
+                    </div>
+                  </div>
+                  {balanced ? (
+                    <span className="badge-green inline-flex items-center gap-1 text-[9px] shrink-0">
+                      <Check className="h-2.5 w-2.5" /> Balanced
+                    </span>
+                  ) : (
+                    <span className="badge-red inline-flex items-center gap-1 text-[9px] shrink-0">
+                      <AlertTriangle className="h-2.5 w-2.5" /> Off {num(Math.abs(diff))}
+                    </span>
+                  )}
+                </div>
+
+                {/* Body */}
+                <div className="p-3 space-y-2.5">
+                  {/* Taken (read-only) */}
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-500">Taken</span>
+                    <span className="font-semibold text-slate-800 tabular-nums">
+                      {num(l.taken_qty)} {l.unit} · {num(l.taken_portions)} {l.portion_unit}
+                    </span>
+                  </div>
+
+                  {/* Used input */}
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold mb-1.5">
+                      Used (sold)
+                    </div>
+                    <div className="flex items-stretch gap-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        inputMode="decimal"
+                        className="input !py-2.5 text-right tabular-nums flex-1"
+                        value={l.used_input}
+                        onChange={(e) => setUsed(i, +e.target.value || 0)}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => toggleCloseUnit(i)}
+                        className="shrink-0 rounded-lg border-2 border-slate-200 bg-white px-3 py-2 text-[11px] font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 active:bg-sky-50 transition"
+                      >
+                        {unitLabel}
+                      </button>
+                    </div>
+                    <div className="mt-1.5 text-[10px] text-sky-700">
+                      = {num(usedOther)} {otherLabel}
+                    </div>
+                  </div>
+
+                  {/* Left (auto) + Revenue */}
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-lg bg-slate-50 ring-1 ring-slate-200 px-2.5 py-2">
+                      <div className="text-[9px] uppercase tracking-wider text-slate-600 font-bold flex items-center gap-1">
+                        <Lock className="h-2.5 w-2.5" />
+                        Left (auto)
+                      </div>
+                      <div className="font-bold text-slate-800 mt-0.5 tabular-nums">
+                        {num(l.left_input)} {unitLabel}
+                      </div>
+                      <div className="text-[9px] text-slate-500 mt-0.5">
+                        = {num(leftOther)} {otherLabel}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-emerald-50 ring-1 ring-emerald-100 px-2.5 py-2">
+                      <div className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
+                        Revenue
+                      </div>
+                      <div className="font-bold text-emerald-700 mt-0.5 tabular-nums">
+                        {money(revenue)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Total */}
         <div className="mt-5 flex justify-end border-t border-slate-100 pt-4">
-          <div>
-            <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold text-right">
+          <div className="text-right">
+            <div className="text-[10px] sm:text-xs uppercase tracking-wider text-slate-500 font-semibold">
               Revenue (Used Value)
             </div>
-            <div className="text-xl font-bold text-emerald-700">
+            <div className="text-lg sm:text-xl font-bold text-emerald-700 tabular-nums">
               {money(closeTotals.used)}
             </div>
           </div>
@@ -1259,14 +1578,14 @@ export default function DailySheetsPage() {
           />
         </div>
 
-        <div className="mt-6 flex justify-end gap-2">
-          <button onClick={() => setCloseOpen(false)} className="btn-outline">
+        <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+          <button onClick={() => setCloseOpen(false)} className="btn-outline w-full sm:w-auto">
             Cancel
           </button>
           <button
             onClick={saveClose}
             disabled={closeSaving || !closeBalanced}
-            className="btn-primary"
+            className="btn-primary w-full sm:w-auto"
           >
             {closeSaving ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -1288,45 +1607,46 @@ export default function DailySheetsPage() {
       >
         {viewing && (
           <div>
-            <div className="flex flex-wrap items-center gap-4 mb-4 text-sm text-slate-600">
+            {/* Header chips */}
+            <div className="flex flex-wrap items-center gap-2 sm:gap-4 mb-4 text-[12px] sm:text-sm text-slate-600">
               <span className="flex items-center gap-1.5">
-                <ClipboardList className="h-4 w-4 text-slate-400" />
+                <ClipboardList className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-400" />
                 <strong>{fmtDate(viewing.sheet_date)}</strong>
               </span>
               <span className="flex items-center gap-1.5">
-                <Store className="h-4 w-4 text-slate-400" />
+                <Store className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-400" />
                 {outletName(viewing.outlet_id, viewing.outlet?.name)}
               </span>
               <span className="flex items-center gap-1.5">
-                <Info className="h-4 w-4 text-slate-400" />
+                <Info className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-400" />
                 {viewing.preparer?.full_name}
               </span>
-              <span className={statusBadge(viewing.status)}>
-                {statusLabel(viewing.status)}
-              </span>
+              <span className={statusBadge(viewing.status)}>{statusLabel(viewing.status)}</span>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-3 mb-5">
+            {/* Summary tiles */}
+            <div className="grid grid-cols-2 gap-2 sm:gap-3 mb-4">
               <div className="rounded-xl bg-sky-50 p-3 ring-1 ring-sky-100">
-                <div className="text-[10px] uppercase tracking-wider text-sky-700 font-semibold">
-                  Total Taken Value
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-sky-700 font-semibold">
+                  Taken Value
                 </div>
-                <div className="mt-1 text-lg font-bold text-sky-800">
+                <div className="mt-1 text-[14px] sm:text-lg font-bold text-sky-800 tabular-nums">
                   {money(viewing.total_taken_value)}
                 </div>
               </div>
               <div className="rounded-xl bg-emerald-50 p-3 ring-1 ring-emerald-100">
-                <div className="text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">
-                  Revenue (Used Value)
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">
+                  Revenue
                 </div>
-                <div className="mt-1 text-lg font-bold text-emerald-800">
+                <div className="mt-1 text-[14px] sm:text-lg font-bold text-emerald-800 tabular-nums">
                   {money(viewing.total_revenue)}
                 </div>
               </div>
             </div>
 
+            {/* Manager feedback */}
             {viewing.manager_notes && !viewing.override_notes && (
-              <div className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700 ring-1 ring-red-100 flex gap-2">
+              <div className="mb-3 rounded-xl bg-red-50 p-3 text-[12px] text-red-700 ring-1 ring-red-100 flex gap-2">
                 <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                 <div>
                   <strong>Manager feedback:</strong>
@@ -1335,51 +1655,59 @@ export default function DailySheetsPage() {
               </div>
             )}
 
+            {/* Escalated */}
             {viewing.escalated_at && (
-              <div className="mb-4 rounded-xl bg-purple-50 p-3 text-sm text-purple-800 ring-1 ring-purple-100 flex gap-2">
+              <div className="mb-3 rounded-xl bg-purple-50 p-3 text-[12px] text-purple-800 ring-1 ring-purple-100 flex gap-2">
                 <ArrowUpCircle className="h-4 w-4 mt-0.5 shrink-0" />
                 <div>
                   <strong>Escalated to COO</strong> by {viewing.escalator?.full_name} on{' '}
                   {new Date(viewing.escalated_at).toLocaleString()}
                   {viewing.escalation_reason && (
-                    <div className="mt-1 text-xs italic">"{viewing.escalation_reason}"</div>
+                    <div className="mt-1 text-[11px] italic">"{viewing.escalation_reason}"</div>
                   )}
                 </div>
               </div>
             )}
 
+            {/* Overridden */}
             {viewing.overridden_at && (
-              <div className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-800 ring-1 ring-amber-100 flex gap-2">
+              <div className="mb-3 rounded-xl bg-amber-50 p-3 text-[12px] text-amber-800 ring-1 ring-amber-100 flex gap-2">
                 <ShieldCheck className="h-4 w-4 mt-0.5 shrink-0" />
                 <div>
                   <strong>Overridden by {viewing.overrider?.full_name}</strong>{' '}
                   ({viewing.overrider?.role?.toUpperCase()}) on{' '}
                   {new Date(viewing.overridden_at).toLocaleString()}
                   {viewing.override_notes && (
-                    <div className="mt-1 text-xs italic">"{viewing.override_notes}"</div>
+                    <div className="mt-1 text-[11px] italic">"{viewing.override_notes}"</div>
                   )}
                 </div>
               </div>
             )}
 
-            <div className="grid sm:grid-cols-2 gap-3 mb-4">
-              <div className="rounded-xl bg-sky-50 p-3 text-xs text-sky-800 ring-1 ring-sky-100 flex items-center gap-2">
-                <Sun className="h-4 w-4" />
-                <div>
+            {/* Timestamps */}
+            <div className="grid grid-cols-2 gap-2 sm:gap-3 mb-4">
+              <div className="rounded-xl bg-sky-50 p-3 text-[11px] sm:text-xs text-sky-800 ring-1 ring-sky-100 flex items-center gap-2">
+                <Sun className="h-4 w-4 shrink-0" />
+                <div className="min-w-0">
                   <div className="font-semibold">Taken</div>
-                  <div>{viewing.taken_at ? new Date(viewing.taken_at).toLocaleString() : '—'}</div>
+                  <div className="truncate">
+                    {viewing.taken_at ? new Date(viewing.taken_at).toLocaleString() : '—'}
+                  </div>
                 </div>
               </div>
-              <div className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-800 ring-1 ring-emerald-100 flex items-center gap-2">
-                <Moon className="h-4 w-4" />
-                <div>
+              <div className="rounded-xl bg-emerald-50 p-3 text-[11px] sm:text-xs text-emerald-800 ring-1 ring-emerald-100 flex items-center gap-2">
+                <Moon className="h-4 w-4 shrink-0" />
+                <div className="min-w-0">
                   <div className="font-semibold">Closed</div>
-                  <div>{viewing.closed_at ? new Date(viewing.closed_at).toLocaleString() : 'not yet'}</div>
+                  <div className="truncate">
+                    {viewing.closed_at ? new Date(viewing.closed_at).toLocaleString() : 'not yet'}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* ══ DESKTOP items table ══ */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="table">
                 <thead>
                   <tr>
@@ -1439,7 +1767,84 @@ export default function DailySheetsPage() {
               </table>
             </div>
 
-            {/* ── Chef / Baker actions ── */}
+            {/* ══ MOBILE items cards ══ */}
+            <div className="md:hidden space-y-2.5">
+              {viewing.items?.map((it: any) => (
+                <div key={it.id} className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                  {/* Item header */}
+                  <div className="bg-gradient-to-r from-sky-50 to-emerald-50 px-3 py-2 border-b border-slate-100">
+                    <div className="text-[13px] font-semibold text-slate-900">
+                      {it.name || '—'}
+                    </div>
+                  </div>
+
+                  {/* Body — grid of numbers */}
+                  <div className="p-3 space-y-2 text-[11px]">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg bg-slate-50 ring-1 ring-slate-100 px-2.5 py-2">
+                        <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                          Opening
+                        </div>
+                        <div className="font-semibold text-slate-800 mt-0.5 tabular-nums">
+                          {num(it.opening_qty)} {it.unit}
+                        </div>
+                        <div className="text-[9px] text-slate-500">
+                          {num(it.opening_portions)} {it.portion_unit}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-sky-50 ring-1 ring-sky-100 px-2.5 py-2">
+                        <div className="text-[9px] uppercase tracking-wider text-sky-700 font-bold">
+                          Taken
+                        </div>
+                        <div className="font-semibold text-sky-800 mt-0.5 tabular-nums">
+                          {num(it.taken_qty)} {it.unit}
+                        </div>
+                        <div className="text-[9px] text-sky-600">
+                          {num(it.taken_portions)} {it.portion_unit}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg bg-emerald-50 ring-1 ring-emerald-100 px-2.5 py-2">
+                        <div className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
+                          Used
+                        </div>
+                        <div className="font-semibold text-emerald-700 mt-0.5 tabular-nums">
+                          {num(it.used_qty)} {it.unit}
+                        </div>
+                        <div className="text-[9px] text-emerald-600">
+                          {num(it.used_portions)} {it.portion_unit}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 ring-1 ring-slate-100 px-2.5 py-2">
+                        <div className="text-[9px] uppercase tracking-wider text-slate-600 font-bold">
+                          Left
+                        </div>
+                        <div className="font-semibold text-slate-800 mt-0.5 tabular-nums">
+                          {num(it.left_qty)} {it.unit}
+                        </div>
+                        <div className="text-[9px] text-slate-500">
+                          {num(it.left_portions)} {it.portion_unit}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Revenue */}
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                      <span className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                        Revenue
+                      </span>
+                      <span className="text-[13px] font-bold text-emerald-700 tabular-nums">
+                        {money(it.revenue)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Chef / Baker actions */}
             {isChef && viewing.status !== 'approved' && viewing.status !== 'open' && (
               <div className="mt-6 border-t border-slate-100 pt-4">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
@@ -1450,19 +1855,13 @@ export default function DailySheetsPage() {
                     <>
                       {!viewing.escalated_at && (
                         <button
-                          onClick={() => {
-                            setEscalating(viewing);
-                            setEscalationReason('');
-                          }}
+                          onClick={() => { setEscalating(viewing); setEscalationReason(''); }}
                           className="btn-purple"
                         >
                           <ArrowUpCircle className="h-4 w-4" /> Escalate to COO
                         </button>
                       )}
-                      <button
-                        onClick={() => requestReopen(viewing.id)}
-                        className="btn-primary"
-                      >
+                      <button onClick={() => requestReopen(viewing.id)} className="btn-primary">
                         <RotateCcw className="h-4 w-4" /> Reopen for Corrections
                       </button>
                     </>
@@ -1471,7 +1870,7 @@ export default function DailySheetsPage() {
               </div>
             )}
 
-            {/* ── Manager / COO / Admin actions ── */}
+            {/* Manager actions */}
             {isManager && viewing.status !== 'open' && (
               <div className="mt-6 border-t border-slate-100 pt-4">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
@@ -1480,25 +1879,19 @@ export default function DailySheetsPage() {
 
                 {viewing.status === 'approved' ? (
                   <div className="flex flex-wrap gap-2 justify-end items-center">
-                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200 inline-flex items-center gap-2">
+                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-[11px] sm:text-xs font-medium text-emerald-700 ring-1 ring-emerald-200 inline-flex items-center gap-2">
                       <ShieldCheck className="h-4 w-4" /> Approved · locked
                     </div>
                     {isSeniorReviewer && (
-                      <button
-                        onClick={() => requestReopen(viewing.id)}
-                        className="btn-outline"
-                      >
+                      <button onClick={() => requestReopen(viewing.id)} className="btn-outline">
                         <RotateCcw className="h-4 w-4" /> Reopen
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="flex flex-wrap gap-2 justify-end">
+                  <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap gap-2 sm:justify-end">
                     <button
-                      onClick={() => {
-                        setRejecting(viewing);
-                        setRejectNote('');
-                      }}
+                      onClick={() => { setRejecting(viewing); setRejectNote(''); }}
                       className="btn-danger"
                     >
                       <X className="h-4 w-4" /> Request Changes
@@ -1506,21 +1899,14 @@ export default function DailySheetsPage() {
 
                     {isSeniorReviewer && viewing.checked_by && viewing.status === 'rejected' && (
                       <button
-                        onClick={() => {
-                          setOverriding(viewing);
-                          setOverrideDecision('approved');
-                          setOverrideNotes('');
-                        }}
+                        onClick={() => { setOverriding(viewing); setOverrideDecision('approved'); setOverrideNotes(''); }}
                         className="btn-purple"
                       >
                         <ShieldCheck className="h-4 w-4" /> Override Manager
                       </button>
                     )}
 
-                    <button
-                      onClick={() => requestApprove(viewing.id)}
-                      className="btn-success"
-                    >
+                    <button onClick={() => requestApprove(viewing.id)} className="btn-success">
                       <Check className="h-4 w-4" /> Approve
                     </button>
                   </div>
@@ -1541,7 +1927,7 @@ export default function DailySheetsPage() {
         maxWidth="max-w-lg"
       >
         <div className="space-y-4">
-          <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 ring-1 ring-amber-100 flex gap-2">
+          <div className="rounded-xl bg-amber-50 p-3 text-[12px] text-amber-800 ring-1 ring-amber-100 flex gap-2">
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
             <div>
               Explain what the chef needs to correct. They will see this and can reopen the sheet to fix the quantities.
@@ -1557,11 +1943,11 @@ export default function DailySheetsPage() {
               placeholder="e.g. The beef used quantities look too high — please re-count."
             />
           </div>
-          <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-            <button onClick={() => setRejecting(null)} className="btn-outline">
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+            <button onClick={() => setRejecting(null)} className="btn-outline w-full sm:w-auto">
               Cancel
             </button>
-            <button onClick={sendReject} className="btn-danger">
+            <button onClick={sendReject} className="btn-danger w-full sm:w-auto">
               <X className="h-4 w-4" /> Send Back to Chef
             </button>
           </div>
@@ -1578,7 +1964,7 @@ export default function DailySheetsPage() {
         maxWidth="max-w-lg"
       >
         <div className="space-y-4">
-          <div className="rounded-xl bg-purple-50 p-3 text-sm text-purple-800 ring-1 ring-purple-100 flex gap-2">
+          <div className="rounded-xl bg-purple-50 p-3 text-[12px] text-purple-800 ring-1 ring-purple-100 flex gap-2">
             <ArrowUpCircle className="h-4 w-4 mt-0.5 shrink-0" />
             <div>
               The Chief Operations Officer will review this sheet and can override the manager's decision. Only use this when the manager's feedback is blocking your work.
@@ -1594,11 +1980,11 @@ export default function DailySheetsPage() {
               placeholder="Explain the situation clearly…"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-            <button onClick={() => setEscalating(null)} className="btn-outline">
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+            <button onClick={() => setEscalating(null)} className="btn-outline w-full sm:w-auto">
               Cancel
             </button>
-            <button onClick={sendEscalation} className="btn-purple">
+            <button onClick={sendEscalation} className="btn-purple w-full sm:w-auto">
               <ArrowUpCircle className="h-4 w-4" /> Send to COO
             </button>
           </div>
@@ -1615,7 +2001,7 @@ export default function DailySheetsPage() {
         maxWidth="max-w-lg"
       >
         <div className="space-y-4">
-          <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 ring-1 ring-amber-100 flex gap-2">
+          <div className="rounded-xl bg-amber-50 p-3 text-[12px] text-amber-800 ring-1 ring-amber-100 flex gap-2">
             <ShieldCheck className="h-4 w-4 mt-0.5 shrink-0" />
             <div>
               As <strong>{user?.role === 'coo' ? 'COO' : 'Admin'}</strong>, you are overriding the manager's decision on this sheet. Both the chef and the manager will see this.
@@ -1661,11 +2047,11 @@ export default function DailySheetsPage() {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-            <button onClick={() => setOverriding(null)} className="btn-outline">
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+            <button onClick={() => setOverriding(null)} className="btn-outline w-full sm:w-auto">
               Cancel
             </button>
-            <button onClick={sendOverride} className="btn-purple">
+            <button onClick={sendOverride} className="btn-purple w-full sm:w-auto">
               <ShieldCheck className="h-4 w-4" /> Confirm Override
             </button>
           </div>
@@ -1711,18 +2097,18 @@ export default function DailySheetsPage() {
               </p>
             </div>
 
-            <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
               <button
                 onClick={() => setConfirm(null)}
                 disabled={confirmBusy}
-                className="btn-outline"
+                className="btn-outline w-full sm:w-auto"
               >
                 Cancel
               </button>
               <button
                 onClick={runConfirm}
                 disabled={confirmBusy}
-                className={
+                className={`w-full sm:w-auto ${
                   confirm.variant === 'danger'
                     ? 'btn-danger'
                     : confirm.variant === 'success'
@@ -1730,12 +2116,10 @@ export default function DailySheetsPage() {
                       : confirm.variant === 'purple'
                         ? 'btn-purple'
                         : 'btn-primary'
-                }
+                }`}
               >
                 {confirmBusy ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" /> Working…
-                  </>
+                  <><Loader2 className="h-4 w-4 animate-spin" /> Working…</>
                 ) : (
                   confirm.confirmLabel
                 )}

@@ -13,6 +13,7 @@ import {
 import { api, getErr } from '@/lib/api';
 import { fmtMoney, fmtNum, fmtDate, titleCase } from '@/lib/dates';
 import { getUser, User } from '@/lib/auth';
+import { ResponsiveTabs } from '@/components/ResponsiveTabs';
 import { toast } from 'sonner';
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -572,7 +573,7 @@ export default function ReportsPage() {
       </div>
 
       {/* EXECUTIVE STRIP */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-5">
         <ReportKpi
           label="Gross Revenue"
           value={fmtMoney(agg.grossRevenue)}
@@ -611,28 +612,12 @@ export default function ReportsPage() {
         />
       </div>
 
-      {/* TABS */}
-      <div className="card !p-0 overflow-hidden">
-        <div className="flex overflow-x-auto border-b border-slate-100">
-          {TABS.map(({ key, label, icon: Icon }) => {
-            const active = tab === key;
-            return (
-              <button
-                key={key}
-                onClick={() => setTab(key)}
-                className={`relative flex items-center gap-2 whitespace-nowrap px-4 py-3 text-[12px] font-semibold transition ${
-                  active
-                    ? 'text-sky-700 border-b-2 border-sky-500 -mb-px bg-sky-50/40'
-                    : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {/* TABS — responsive (pills on desktop, dropdown on mobile) */}
+      <ResponsiveTabs
+        tabs={TABS}
+        active={tab}
+        onChange={setTab}
+      />
 
       {/* ══════════════════════════════════════════════════════════════
          TAB: OVERVIEW
@@ -748,7 +733,7 @@ export default function ReportsPage() {
               <MiniStat label="Cost"           value={fmtMoney(agg.sheetCost)}    tone="rose" />
               <MiniStat label="Leftover Value" value={fmtMoney(agg.sheetBalance)} tone="amber" />
             </div>
-            <div className="mt-5 grid gap-3 sm:grid-cols-4">
+            <div className="mt-5 grid gap-3 grid-cols-2 sm:grid-cols-4">
               <StatusTile label="Approved" count={agg.approvedSheets.length} tone="emerald" icon={CheckCircle2} />
               <StatusTile label="Awaiting" count={agg.pendingSheets.length}  tone="sky"     icon={Clock} />
               <StatusTile label="Rejected" count={agg.rejectedSheets.length} tone="rose"    icon={XCircle} />
@@ -924,13 +909,13 @@ export default function ReportsPage() {
 
           <div className="card !p-5">
             <SectionTitle icon={DollarSign} title="Payment Method Mix" tone="emerald" />
-            <div className="mt-4 grid gap-3 sm:grid-cols-4">
+            <div className="mt-4 grid gap-3 grid-cols-2 sm:grid-cols-4">
               {['cash', 'mobile_money', 'bank', 'voucher'].map((m) => (
                 <div key={m} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
                   <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">
                     {PAYMENT_LABELS[m]}
                   </div>
-                  <div className="text-[14px] font-bold text-slate-800 mt-1">
+                  <div className="text-[14px] font-bold text-slate-800 mt-1 tabular-nums break-words">
                     {fmtMoney((agg.paymentMix as any)[m] ?? 0)}
                   </div>
                 </div>
@@ -948,7 +933,7 @@ export default function ReportsPage() {
           <div className="card !p-5">
             <SectionTitle icon={ClipboardList} title="Daily Sheet Pipeline" tone="sky"
               action={{ label: 'Manage', href: '/daily-sheets' }} />
-            <div className="mt-4 grid gap-3 sm:grid-cols-4">
+            <div className="mt-4 grid gap-3 grid-cols-2 sm:grid-cols-4">
               <MiniStat label="Open"              value={fmtNum(agg.openSheets.length)}     tone="amber" />
               <MiniStat label="Awaiting Approval" value={fmtNum(agg.pendingSheets.length)}  tone="sky" />
               <MiniStat label="Approved"          value={fmtNum(agg.approvedSheets.length)} tone="emerald" />
@@ -974,7 +959,7 @@ export default function ReportsPage() {
             <div className="card !p-5">
               <SectionTitle icon={Package} title="Inventory Health" tone="emerald"
                 action={{ label: 'Manage', href: '/inventory' }} />
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="mt-4 grid gap-3 grid-cols-2">
                 <MiniStat label="Stock Value" value={fmtMoney(agg.stockValue)}    tone="emerald" />
                 <MiniStat label="Total Items" value={fmtNum(agg.inventoryCount)}  tone="slate" />
                 <MiniStat
@@ -1056,7 +1041,7 @@ export default function ReportsPage() {
          ══════════════════════════════════════════════════════════════ */}
       {tab === 'fleet' && (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
             <MiniStat label="Total Vehicles"  value={fmtNum(agg.carFleetTotal)}     tone="slate" />
             <MiniStat label="Available"       value={fmtNum(agg.carFleetAvailable)} tone="emerald" />
             <MiniStat label="On Trip"         value={fmtNum(agg.carFleetOnTrip)}    tone="sky" />
@@ -1067,8 +1052,8 @@ export default function ReportsPage() {
             <SectionTitle icon={Car} title="Fleet Utilisation" tone="sky"
               action={{ label: 'Manage fleet', href: '/car-hire' }} />
             <div className="mt-4 flex items-center gap-4">
-              <div className="text-3xl font-extrabold text-slate-900">{agg.fleetUtilization}%</div>
-              <div className="flex-1">
+              <div className="text-3xl font-extrabold text-slate-900 tabular-nums">{agg.fleetUtilization}%</div>
+              <div className="flex-1 min-w-0">
                 <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
                   <div
                     className={`h-full rounded-full ${
@@ -1086,7 +1071,7 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
             <StatusTile label="Pending"   count={agg.carPending.length}   tone="amber"   icon={Clock} />
             <StatusTile label="Confirmed" count={agg.carConfirmed.length} tone="sky"     icon={CheckCircle2} />
             <StatusTile label="Ongoing"   count={agg.carOngoing.length}   tone="sky"     icon={MapPin} />
@@ -1207,55 +1192,57 @@ export default function ReportsPage() {
           {carBookingsInRange.length > 0 && (
             <div className="card !p-5">
               <SectionTitle icon={ClipboardList} title="Recent Car Bookings" tone="sky" />
-              <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
-                <table className="w-full text-[12px]">
-                  <thead className="bg-slate-50/70">
-                    <tr className="border-b border-slate-100">
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Booking #</th>
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Customer</th>
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Vehicle</th>
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2 hidden md:table-cell">Driver</th>
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Status</th>
-                      <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {carBookingsInRange
-                      .slice()
-                      .sort((a, b) => (b.created_at || '') > (a.created_at || '') ? 1 : -1)
-                      .slice(0, 10)
-                      .map((b) => (
-                        <tr key={b.id} className="border-t border-slate-100">
-                          <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">
-                            {b.booking_no}
-                          </td>
-                          <td className="px-3 py-2.5 text-slate-700 truncate max-w-[160px]">
-                            {b.customer_name || b.user?.full_name || '—'}
-                          </td>
-                          <td className="px-3 py-2.5 text-slate-700 truncate max-w-[140px]">
-                            {b.vehicle?.plate_no ?? '—'}
-                          </td>
-                          <td className="px-3 py-2.5 text-slate-600 hidden md:table-cell truncate max-w-[140px]">
-                            {b.with_driver ? (b.driver_name || b.driver?.full_name || '—') : 'Self-drive'}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <span className={`inline-flex items-center rounded-full ring-1 font-bold uppercase tracking-wider px-2 py-0.5 text-[10px] ${
-                              b.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                              : b.status === 'ongoing' ? 'bg-purple-50 text-purple-700 ring-purple-200'
-                              : b.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200'
-                              : b.status === 'confirmed' ? 'bg-sky-50 text-sky-700 ring-sky-200'
-                              : 'bg-amber-50 text-amber-700 ring-amber-200'
-                            }`}>
-                              {b.status}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">
-                            {fmtMoney(b.total)}
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+              <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[12px] min-w-[640px]">
+                    <thead className="bg-slate-50/70">
+                      <tr className="border-b border-slate-100">
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Booking #</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Customer</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Vehicle</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2 hidden md:table-cell">Driver</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Status</th>
+                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {carBookingsInRange
+                        .slice()
+                        .sort((a, b) => (b.created_at || '') > (a.created_at || '') ? 1 : -1)
+                        .slice(0, 10)
+                        .map((b) => (
+                          <tr key={b.id} className="border-t border-slate-100">
+                            <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                              {b.booking_no}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-700 truncate max-w-[160px]">
+                              {b.customer_name || b.user?.full_name || '—'}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-700 truncate max-w-[140px]">
+                              {b.vehicle?.plate_no ?? '—'}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-600 hidden md:table-cell truncate max-w-[140px]">
+                              {b.with_driver ? (b.driver_name || b.driver?.full_name || '—') : 'Self-drive'}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className={`inline-flex items-center rounded-full ring-1 font-bold uppercase tracking-wider px-2 py-0.5 text-[10px] ${
+                                b.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                                : b.status === 'ongoing' ? 'bg-purple-50 text-purple-700 ring-purple-200'
+                                : b.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200'
+                                : b.status === 'confirmed' ? 'bg-sky-50 text-sky-700 ring-sky-200'
+                                : 'bg-amber-50 text-amber-700 ring-amber-200'
+                              }`}>
+                                {b.status}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">
+                              {fmtMoney(b.total)}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -1267,7 +1254,7 @@ export default function ReportsPage() {
          ══════════════════════════════════════════════════════════════ */}
       {tab === 'hostels' && (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
             <MiniStat label="Hostels"   value={fmtNum(agg.hostelCount)}   tone="slate" />
             <MiniStat label="Occupants" value={fmtNum(agg.occupantCount)} tone="sky" />
             <MiniStat label="Occupancy" value={`${agg.occupancyRate}%`}   tone={agg.occupancyRate >= 90 ? 'amber' : 'emerald'} />
@@ -1338,31 +1325,33 @@ export default function ReportsPage() {
           {occupants.filter((o) => Number(o.balance_this_month) > 0).length > 0 && (
             <div className="card !p-5">
               <SectionTitle icon={AlertTriangle} title="Top Outstanding Balances" tone="amber" />
-              <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
-                <table className="w-full text-[12px]">
-                  <thead className="bg-slate-50/70">
-                    <tr className="border-b border-slate-100">
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Occupant</th>
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Room</th>
-                      <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Balance</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {occupants
-                      .filter((o) => Number(o.balance_this_month) > 0)
-                      .sort((a, b) => Number(b.balance_this_month) - Number(a.balance_this_month))
-                      .slice(0, 8)
-                      .map((o) => (
-                        <tr key={o.id} className="border-t border-slate-100">
-                          <td className="px-4 py-2.5 font-semibold text-slate-800 truncate">{o.user_name}</td>
-                          <td className="px-3 py-2.5 text-slate-600">{o.room_number} · {o.hostel_name}</td>
-                          <td className="px-3 py-2.5 text-right font-bold text-amber-700 whitespace-nowrap">
-                            {fmtMoney(o.balance_this_month)}
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+              <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[12px] min-w-[520px]">
+                    <thead className="bg-slate-50/70">
+                      <tr className="border-b border-slate-100">
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Occupant</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Room</th>
+                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Balance</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {occupants
+                        .filter((o) => Number(o.balance_this_month) > 0)
+                        .sort((a, b) => Number(b.balance_this_month) - Number(a.balance_this_month))
+                        .slice(0, 8)
+                        .map((o) => (
+                          <tr key={o.id} className="border-t border-slate-100">
+                            <td className="px-4 py-2.5 font-semibold text-slate-800 truncate">{o.user_name}</td>
+                            <td className="px-3 py-2.5 text-slate-600">{o.room_number} · {o.hostel_name}</td>
+                            <td className="px-3 py-2.5 text-right font-bold text-amber-700 whitespace-nowrap">
+                              {fmtMoney(o.balance_this_month)}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -1374,7 +1363,7 @@ export default function ReportsPage() {
          ══════════════════════════════════════════════════════════════ */}
       {tab === 'invoices' && (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
             <MiniStat label="Total Billed"  value={fmtMoney(agg.invTotal)}   tone="slate" />
             <MiniStat label="Collected"     value={fmtMoney(agg.invPaid)}    tone="emerald" />
             <MiniStat label="Outstanding"   value={fmtMoney(agg.invBal)}     tone="amber" />
@@ -1442,39 +1431,41 @@ export default function ReportsPage() {
           {invoices.length > 0 && (
             <div className="card !p-5">
               <SectionTitle icon={Receipt} title="Recent Invoices" tone="rose" />
-              <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
-                <table className="w-full text-[12px]">
-                  <thead className="bg-slate-50/70">
-                    <tr className="border-b border-slate-100">
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Invoice #</th>
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Bill To</th>
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Date</th>
-                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Status</th>
-                      <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Total</th>
-                      <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Balance</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {invoices
-                      .slice()
-                      .sort((a, b) => (b.invoice_date || '') > (a.invoice_date || '') ? 1 : -1)
-                      .slice(0, 10)
-                      .map((i) => (
-                        <tr key={i.id} className="border-t border-slate-100">
-                          <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">#{i.invoice_number}</td>
-                          <td className="px-3 py-2.5 text-slate-700 truncate max-w-[200px]">{i.bill_to}</td>
-                          <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{fmtDate(i.invoice_date)}</td>
-                          <td className="px-3 py-2.5"><InvoiceStatusBadge status={i.status} /></td>
-                          <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">{fmtMoney(i.total)}</td>
-                          <td className={`px-3 py-2.5 text-right font-semibold whitespace-nowrap ${
-                            Number(i.balance) > 0 ? 'text-amber-700' : 'text-slate-400'
-                          }`}>
-                            {Number(i.balance) > 0 ? fmtMoney(i.balance) : '✓'}
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+              <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[12px] min-w-[640px]">
+                    <thead className="bg-slate-50/70">
+                      <tr className="border-b border-slate-100">
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Invoice #</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Bill To</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Date</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Status</th>
+                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Total</th>
+                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Balance</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoices
+                        .slice()
+                        .sort((a, b) => (b.invoice_date || '') > (a.invoice_date || '') ? 1 : -1)
+                        .slice(0, 10)
+                        .map((i) => (
+                          <tr key={i.id} className="border-t border-slate-100">
+                            <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">#{i.invoice_number}</td>
+                            <td className="px-3 py-2.5 text-slate-700 truncate max-w-[200px]">{i.bill_to}</td>
+                            <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{fmtDate(i.invoice_date)}</td>
+                            <td className="px-3 py-2.5"><InvoiceStatusBadge status={i.status} /></td>
+                            <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">{fmtMoney(i.total)}</td>
+                            <td className={`px-3 py-2.5 text-right font-semibold whitespace-nowrap ${
+                              Number(i.balance) > 0 ? 'text-amber-700' : 'text-slate-400'
+                            }`}>
+                              {Number(i.balance) > 0 ? fmtMoney(i.balance) : '✓'}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -1516,7 +1507,6 @@ function ReportKpi({
       <div className="flex items-start justify-between relative gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">{label}</div>
-          {/* ↓ Amount font reduced from text-2xl to text-base and adds tabular-nums */}
           <div className="mt-1 text-base font-bold text-slate-900 tabular-nums leading-tight break-words">
             {prefix}{value}
           </div>
@@ -1567,7 +1557,6 @@ function MiniStat({ label, value, tone = 'slate' }: {
   return (
     <div className="rounded-lg bg-slate-50 px-2.5 py-2">
       <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">{label}</div>
-      {/* ↓ Value font reduced from text-[14px] to text-[12px] */}
       <div className={`text-[12px] font-bold mt-0.5 tabular-nums break-words ${toneCls[tone]}`}>{value}</div>
     </div>
   );
@@ -1590,7 +1579,6 @@ function HealthCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold truncate">{label}</div>
-          {/* ↓ Value font reduced from text-[15px] to text-[13px] */}
           <div className="text-[13px] font-bold text-slate-800 tabular-nums break-words">{value}</div>
           {sub && <div className="text-[10px] text-slate-500 truncate">{sub}</div>}
         </div>
@@ -1612,7 +1600,6 @@ function StatusTile({
       </div>
       <div className="min-w-0">
         <div className="text-[10px] uppercase tracking-wider text-slate-600 font-bold truncate">{label}</div>
-        {/* ↓ Value font reduced from text-[16px] to text-[14px] */}
         <div className="text-[14px] font-extrabold text-slate-800 tabular-nums">{count}</div>
       </div>
     </div>
@@ -1639,7 +1626,7 @@ function StackedBar({
           />
         ))}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {segments.map((s) => {
           const pct = safeTotal > 0 ? (s.value / safeTotal) * 100 : 0;
           return (
@@ -1649,7 +1636,6 @@ function StackedBar({
                 <span className="text-slate-600 truncate">{s.label}</span>
               </div>
               <div className="text-right whitespace-nowrap min-w-0">
-                {/* ↓ Money font reduced to text-[11px] and tabular */}
                 <div className="font-bold text-slate-800 text-[11px] tabular-nums truncate">
                   {formatter(s.value)}
                 </div>

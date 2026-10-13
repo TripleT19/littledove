@@ -418,24 +418,24 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="animate-fade-up space-y-6">
+    <div className="animate-fade-up space-y-5 sm:space-y-6">
 
       {/* ══════════════════════════════════════════════════════════════
          HERO
          ══════════════════════════════════════════════════════════════ */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 via-sky-600 to-emerald-600 p-6 lg:p-8 text-white shadow-xl shadow-sky-500/20">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 via-sky-600 to-emerald-600 p-5 sm:p-6 lg:p-8 text-white shadow-xl shadow-sky-500/20">
         <div className="absolute -right-16 -top-16 h-64 w-64 rounded-full bg-white/10 blur-2xl" />
         <div className="absolute -right-8 bottom-0 h-40 w-40 rounded-full bg-emerald-400/20 blur-xl" />
 
         <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="text-[11px] uppercase tracking-[0.22em] text-white/70 font-bold">
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.22em] text-white/70 font-bold">
               {greeting}
             </div>
-            <h1 className="mt-1 text-2xl lg:text-3xl font-extrabold tracking-tight truncate">
+            <h1 className="mt-1 text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight truncate">
               {me.full_name.split(' ')[0]}
             </h1>
-            <div className="mt-2 text-[13px] text-white/85 max-w-xl">
+            <div className="mt-2 text-[12px] sm:text-[13px] text-white/85 max-w-xl leading-relaxed">
               {isCustomer
                 ? 'Track your meal plans, orders, hostel room and car bookings — all in one place.'
                 : isChef
@@ -446,11 +446,11 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex gap-2 w-full sm:w-auto">
             <button
               onClick={refresh}
               disabled={refreshing}
-              className="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur px-3.5 py-2 text-[12px] font-semibold transition disabled:opacity-60"
+              className="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur px-3.5 py-2 text-[12px] font-semibold transition disabled:opacity-60 shrink-0"
             >
               {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
               Refresh
@@ -467,7 +467,7 @@ export default function DashboardPage() {
          MANAGER KPI STRIP
          ══════════════════════════════════════════════════════════════ */}
       {isManager && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
           <KpiCard
             label="Revenue · This Month"
             value={fmtMoney(metrics.revenueTotal)}
@@ -502,10 +502,10 @@ export default function DashboardPage() {
       )}
 
       {/* ══════════════════════════════════════════════════════════════
-         CAR HIRE KPI STRIP (manager) — always visible
+         CAR HIRE KPI STRIP (manager)
          ══════════════════════════════════════════════════════════════ */}
       {isManager && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
           <KpiCard
             label="Fleet Available"
             value={`${metrics.fleetAvailable} / ${metrics.fleetTotal}`}
@@ -554,7 +554,7 @@ export default function DashboardPage() {
          CHEF KPI STRIP
          ══════════════════════════════════════════════════════════════ */}
       {isChef && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
           <KpiCard
             label="Today's Sheet"
             value={metrics.todaySheet ? (metrics.todaySheet.status || 'open').toUpperCase() : 'None'}
@@ -592,7 +592,7 @@ export default function DashboardPage() {
          CUSTOMER KPI STRIP
          ══════════════════════════════════════════════════════════════ */}
       {isCustomer && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
           <KpiCard
             label="Active Meal Plans"
             value={fmtNum(metrics.activeSubs)}
@@ -629,7 +629,7 @@ export default function DashboardPage() {
          DRIVER KPI STRIP
          ══════════════════════════════════════════════════════════════ */}
       {isDriver && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
           <KpiCard label="Assigned Trips" value={fmtNum(metrics.myUpcoming)} icon={Car} tone="sky" href="/car-hire" />
           <KpiCard label="Total Bookings" value={fmtNum(carBookings.length)} icon={Calendar} tone="emerald" />
           <KpiCard label="Completed" value={fmtNum(metrics.bookingsCompleted)} icon={CheckCircle2} tone="emerald" />
@@ -724,16 +724,16 @@ export default function DashboardPage() {
             <div className="card !p-5">
               <SectionHeader icon={BedDouble} title="Hostels" href="/hostels" tone="emerald" />
               <div className="mt-3">
-                <div className="flex items-end justify-between">
-                  <div>
-                    <div className="text-3xl font-extrabold text-slate-900">{metrics.occupancyRate}%</div>
+                <div className="flex items-end justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{metrics.occupancyRate}%</div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       {metrics.occupiedBeds} / {metrics.totalBeds} beds occupied
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <div className="text-[11px] uppercase tracking-wider text-slate-500 font-bold">Collected</div>
-                    <div className="text-[13px] font-bold text-emerald-700">{fmtMoney(metrics.hostelCollected)}</div>
+                    <div className="text-[13px] font-bold text-emerald-700 tabular-nums">{fmtMoney(metrics.hostelCollected)}</div>
                   </div>
                 </div>
                 <div className="mt-4 h-2 rounded-full bg-slate-100 overflow-hidden">
@@ -769,7 +769,7 @@ export default function DashboardPage() {
                     <div key={c.category}>
                       <div className="flex items-center justify-between text-[11px] mb-1">
                         <span className="font-semibold text-slate-700 truncate">{c.label}</span>
-                        <span className="font-bold text-slate-800 whitespace-nowrap ml-2">
+                        <span className="font-bold text-slate-800 whitespace-nowrap ml-2 tabular-nums">
                           {fmtMoney(c.total)}
                         </span>
                       </div>
@@ -792,7 +792,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Alerts */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
             <AlertCard
               tone={metrics.pendingSheets > 0 ? 'amber' : 'emerald'}
               icon={ShieldCheck}
@@ -835,16 +835,16 @@ export default function DashboardPage() {
       <div className="grid gap-4 lg:grid-cols-3">
 
         <div className="lg:col-span-2 card !p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <div className="grid h-7 w-7 place-items-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+          <div className="flex items-center justify-between mb-4 gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="grid h-7 w-7 place-items-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-100 shrink-0">
                 <Sparkles className="h-3.5 w-3.5" />
               </div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
                 Recent Activity
               </div>
             </div>
-            <span className="text-[11px] text-slate-400">Last {activity.length} events</span>
+            <span className="text-[11px] text-slate-400 whitespace-nowrap">Last {activity.length} events</span>
           </div>
 
           {activity.length === 0 ? (
@@ -869,8 +869,10 @@ export default function DashboardPage() {
                     <div className="text-[13px] font-semibold text-slate-800 truncate">{a.title}</div>
                     <div className="text-[11px] text-slate-500 truncate">{a.sub}</div>
                   </div>
-                  <div className="text-[11px] text-slate-400 whitespace-nowrap">{fmtDate(a.date)}</div>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-300 group-hover:text-sky-500 transition shrink-0" />
+                  <div className="text-[10px] sm:text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                    {fmtDate(a.date)}
+                  </div>
+                  <ArrowRight className="h-3.5 w-3.5 text-slate-300 group-hover:text-sky-500 transition shrink-0 hidden sm:block" />
                 </Link>
               ))}
             </div>
@@ -925,8 +927,8 @@ export default function DashboardPage() {
                   <div className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ring-1 ${tones[a.tone]}`}>
                     <Icon className="h-4 w-4" />
                   </div>
-                  <span className="flex-1 text-[13px] font-semibold text-slate-700">{a.label}</span>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-300 group-hover:text-sky-500 transition" />
+                  <span className="flex-1 text-[13px] font-semibold text-slate-700 truncate">{a.label}</span>
+                  <ArrowRight className="h-3.5 w-3.5 text-slate-300 group-hover:text-sky-500 transition shrink-0" />
                 </Link>
               );
             })}
@@ -977,16 +979,17 @@ function KpiCard({
       className={`card card-hover relative overflow-hidden !p-4 ${href ? 'cursor-pointer' : ''}`}
     >
       <div className={`absolute -right-4 -top-4 h-20 w-20 rounded-full bg-gradient-to-br ${t.gradient} opacity-[0.08]`} />
-      <div className="flex items-start justify-between relative">
-        <div className="min-w-0">
+      <div className="flex items-start justify-between relative gap-2">
+        <div className="min-w-0 flex-1">
           <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">{label}</div>
-          <div className="mt-1 text-2xl font-extrabold text-slate-900 truncate">
+          {/* Value: responsive font size, tabular-nums + break-words so long amounts never clip */}
+          <div className="mt-1 text-lg sm:text-xl lg:text-2xl font-extrabold text-slate-900 tabular-nums leading-tight break-words">
             {prefix}{value}
           </div>
-          {sub && <div className="text-[11px] text-slate-500 mt-0.5 truncate">{sub}</div>}
+          {sub && <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 leading-tight break-words">{sub}</div>}
         </div>
-        <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
-          <Icon className="h-5 w-5" />
+        <div className={`grid h-9 w-9 sm:h-10 sm:w-10 shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
+          <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
         </div>
       </div>
     </Wrapper>
@@ -1001,12 +1004,12 @@ function SectionHeader({
   const t = TONES[tone] || TONES.sky;
   return (
     <div className="flex items-center gap-2">
-      <div className={`grid h-7 w-7 place-items-center rounded-lg ${t.bg} ${t.text} ring-1 ${t.ring}`}>
+      <div className={`grid h-7 w-7 place-items-center rounded-lg ${t.bg} ${t.text} ring-1 ${t.ring} shrink-0`}>
         <Icon className="h-3.5 w-3.5" />
       </div>
-      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex-1">{title}</div>
+      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex-1 truncate">{title}</div>
       {href && (
-        <Link href={href} className="text-[11px] text-sky-600 font-semibold hover:text-sky-700">
+        <Link href={href} className="text-[11px] text-sky-600 font-semibold hover:text-sky-700 shrink-0">
           View →
         </Link>
       )}
@@ -1027,7 +1030,8 @@ function MiniStat({ label, value, tone = 'slate' }: {
   return (
     <div className="rounded-lg bg-slate-50 px-2.5 py-2">
       <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">{label}</div>
-      <div className={`text-[13px] font-bold mt-0.5 truncate ${toneCls[tone]}`}>{value}</div>
+      {/* tabular-nums + break-words so money amounts don't clip on narrow tiles */}
+      <div className={`text-[12px] sm:text-[13px] font-bold mt-0.5 tabular-nums break-words ${toneCls[tone]}`}>{value}</div>
     </div>
   );
 }
@@ -1050,7 +1054,7 @@ function AlertCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold truncate">{label}</div>
-          <div className="text-[15px] font-bold text-slate-800">{value}</div>
+          <div className="text-[13px] sm:text-[15px] font-bold text-slate-800 tabular-nums break-words">{value}</div>
           {hint && <div className="text-[10px] text-slate-500 truncate">{hint}</div>}
         </div>
       </div>
@@ -1072,7 +1076,7 @@ function FleetRow({ label, value, total, tone }: {
     <div>
       <div className="flex items-center justify-between text-[11px] mb-1">
         <span className="font-semibold text-slate-700">{label}</span>
-        <span className="font-bold text-slate-800 whitespace-nowrap ml-2">
+        <span className="font-bold text-slate-800 whitespace-nowrap ml-2 tabular-nums">
           {value} <span className="text-slate-400 font-normal">/ {total}</span>
         </span>
       </div>
@@ -1095,9 +1099,9 @@ function RowItem({ label, value, tone, icon: Icon }: {
       <div className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${t.bg} ${t.text} ring-1 ${t.ring}`}>
         <Icon className="h-3.5 w-3.5" />
       </div>
-      <div className="flex-1 flex items-center justify-between text-[11px]">
-        <span className="text-slate-600">{label}</span>
-        <span className={`font-bold ${t.text}`}>{value}</span>
+      <div className="flex-1 flex items-center justify-between text-[11px] gap-2 min-w-0">
+        <span className="text-slate-600 truncate">{label}</span>
+        <span className={`font-bold ${t.text} tabular-nums shrink-0`}>{value}</span>
       </div>
     </div>
   );
@@ -1112,12 +1116,12 @@ function PulseRow({ label, value, tone }: {
     rose:    'bg-rose-500',
   }[tone];
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex items-center justify-between gap-2">
       <div className="flex items-center gap-2 min-w-0">
-        <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+        <span className={`h-1.5 w-1.5 rounded-full ${dot} shrink-0`} />
         <span className="text-slate-600 truncate">{label}</span>
       </div>
-      <span className="font-bold text-slate-800 whitespace-nowrap ml-2">{value}</span>
+      <span className="font-bold text-slate-800 whitespace-nowrap ml-2 tabular-nums shrink-0">{value}</span>
     </div>
   );
 }

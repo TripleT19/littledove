@@ -1,17 +1,13 @@
 'use client';
 
 import {
-  useEffect,
-  useState,
-  useCallback,
-  useMemo,
-  useRef,
-  useLayoutEffect,
+  useEffect, useState, useCallback, useMemo, useRef, useLayoutEffect,
 } from 'react';
 import { api, getErr } from '@/lib/api';
 import { fmtMoney, fmtNum, fmtDate } from '@/lib/dates';
 import { PageHeader } from '@/components/PageHeader';
 import { Modal } from '@/components/Modal';
+import { ResponsiveTabs } from '@/components/ResponsiveTabs';
 import { getUser, User } from '@/lib/auth';
 import { toast } from 'sonner';
 import {
@@ -79,7 +75,6 @@ const PAYMENT_LABELS: Record<string, string> = {
   voucher:      'Voucher',
 };
 
-/* Static plan metadata — always present regardless of pricing */
 const PLAN_CATALOG: Omit<PlanMeta, 'monthly_rate' | 'available'>[] = [
   { key: 'breakfast', label: 'Breakfast (once a day)',  description: 'Morning meal only — served once daily.', meals_per_day: 1 },
   { key: 'half_meal', label: 'Half Meal (once a day)',  description: 'One main meal per day — lunch or supper.', meals_per_day: 1 },
@@ -123,10 +118,6 @@ export default function SubscriptionsPage() {
     if (cached) setMe(cached);
   }, []);
 
-  /* ══════════════════════════════════════════════════════════════════
-     LOAD — robust: cafés come from /outlets, prices merge from
-     /subscription-prices. If either fails, we still show something.
-     ══════════════════════════════════════════════════════════════════ */
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -136,7 +127,6 @@ export default function SubscriptionsPage() {
         api.get('/subscription-prices').catch(() => ({ data: { cafes: [] } })),
       ]);
 
-      /* ── Subscriptions ── */
       const rawSubs = Array.isArray(subsRes.data)
         ? subsRes.data
         : (subsRes.data?.data ?? []);
@@ -148,13 +138,11 @@ export default function SubscriptionsPage() {
         months: Number(s.months),
       })));
 
-      /* ── Cafés from outlets ── */
       const rawOutlets = Array.isArray(outletsRes.data)
         ? outletsRes.data
         : (outletsRes.data?.data ?? []);
       const cafeOutlets = rawOutlets.filter((o: any) => o.type === 'cafe');
 
-      /* ── Pricing map from /subscription-prices ── */
       const rawPriceCafes = pricesRes.data?.cafes
         ?? pricesRes.data?.data?.cafes
         ?? [];
@@ -171,7 +159,6 @@ export default function SubscriptionsPage() {
         });
       });
 
-      /* ── Merge cafés with plans ── */
       const mergedCafes: CafeWithPlans[] = cafeOutlets.map((o: any) => {
         const oid = Number(o.id);
         const prices = pricesByOutlet[oid] ?? {};
@@ -258,6 +245,14 @@ export default function SubscriptionsPage() {
     const monthly = active.reduce((sum, s) => sum + Number(s.monthly_rate), 0);
     return { total: subs.length, active: active.length, expiring: expiring.length, revenue, monthly };
   }, [subs]);
+
+  const hasActiveFilter = search || outletFilter !== 'all' || statusFilter !== 'all';
+
+  const clearAllFilters = () => {
+    setSearch('');
+    setOutletFilter('all');
+    setStatusFilter('all');
+  };
 
   /* ══════════════════════════════════════════════════════════════════
      CONFIRM
@@ -447,12 +442,29 @@ export default function SubscriptionsPage() {
 
   const statusMeta = (s: string) => {
     switch (s) {
-      case 'active':    return { cls: 'bg-emerald-50 text-emerald-700 ring-emerald-100', icon: CheckCircle2, label: 'Active' };
-      case 'cancelled': return { cls: 'bg-red-50 text-red-700 ring-red-100',             icon: XCircle,      label: 'Cancelled' };
+      case 'active':    return { cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200', icon: CheckCircle2, label: 'Active' };
+      case 'cancelled': return { cls: 'bg-red-50 text-red-700 ring-red-200',             icon: XCircle,      label: 'Cancelled' };
       case 'expired':   return { cls: 'bg-slate-100 text-slate-600 ring-slate-200',      icon: Clock,        label: 'Expired' };
       default:          return { cls: 'bg-slate-100 text-slate-600 ring-slate-200',      icon: HelpCircle,   label: s };
     }
   };
+
+  /* Build kebab menu content once */
+  const renderSubActions = (s: Subscription) => (close: () => void) => (
+    <>
+      {s.status === 'active' && (
+        <MenuItem icon={Ban} label="Cancel subscription" tone="danger"
+          onClick={() => { close(); requestCancel(s); }} />
+      )}
+      {s.status === 'cancelled' && (
+        <MenuItem icon={RotateCcw} label="Reactivate" tone="success"
+          onClick={() => { close(); requestReactivate(s); }} />
+      )}
+      <MenuSeparator />
+      <MenuItem icon={Trash2} label="Delete record" tone="danger"
+        onClick={() => { close(); requestDelete(s); }} />
+    </>
+  );
 
   /* ══════════════════════════════════════════════════════════════════
      RENDER
@@ -470,11 +482,13 @@ export default function SubscriptionsPage() {
           <div className="flex gap-2 flex-wrap">
             <button onClick={load} disabled={loading} className="btn-outline">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             {isStaff && tab === 'subscriptions' && (
               <button className="btn-accent" onClick={openCreateModal}>
-                <Plus className="h-4 w-4" /> New Subscription
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">New Subscription</span>
+                <span className="sm:hidden">New</span>
               </button>
             )}
             {isStaff && tab === 'pricing' && (
@@ -488,47 +502,39 @@ export default function SubscriptionsPage() {
                   setPickingCafe(true);
                 }}
               >
-                <Plus className="h-4 w-4" /> Add Pricing
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Add Pricing</span>
+                <span className="sm:hidden">Add</span>
               </button>
             )}
           </div>
         }
       />
 
-      {/* Stat strip */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 mb-4">
+      {/* Stat strip — 2 cols on mobile */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 mb-4">
         <StatCard label="Active Subscribers" value={num(stats.active)} icon={Users} tone="sky"
-          sub={`${stats.total} total records`} />
+          sub={`${stats.total} total records`} compact />
         <StatCard label="Monthly Value" value={money(stats.monthly)} icon={Wallet} tone="emerald"
-          sub="Recurring revenue" />
+          sub="Recurring revenue" compact />
         <StatCard label="Total Collected" value={money(stats.revenue)} icon={TrendingUp} tone="emerald"
-          sub="All-time payments" />
+          sub="All-time payments" compact />
         <StatCard label={stats.expiring > 0 ? 'Expiring Soon' : 'Healthy'} value={num(stats.expiring)} icon={AlertTriangle}
           tone={stats.expiring > 0 ? 'amber' : 'emerald'}
-          sub={stats.expiring > 0 ? 'Within 7 days' : 'No plans expiring'} />
+          sub={stats.expiring > 0 ? 'Within 7 days' : 'No plans expiring'} compact />
       </div>
 
-      {/* Tabs */}
+      {/* Tabs — responsive */}
       {isStaff && (
-        <div className="card !p-0 mb-4 overflow-hidden">
-          <div className="flex items-center border-b border-slate-100">
-            <TabButton
-              active={tab === 'subscriptions'}
-              onClick={() => setTab('subscriptions')}
-              icon={UtensilsCrossed}
-              label="Subscriptions"
-              count={subs.length}
-              tone="sky"
-            />
-            <TabButton
-              active={tab === 'pricing'}
-              onClick={() => setTab('pricing')}
-              icon={DollarSign}
-              label="Pricing"
-              count={cafes.length}
-              tone="emerald"
-            />
-          </div>
+        <div className="mb-4">
+          <ResponsiveTabs
+            tabs={[
+              { key: 'subscriptions' as Tab, label: 'Subscriptions', icon: UtensilsCrossed },
+              { key: 'pricing'       as Tab, label: 'Pricing',       icon: DollarSign },
+            ]}
+            active={tab}
+            onChange={setTab}
+          />
         </div>
       )}
 
@@ -537,18 +543,18 @@ export default function SubscriptionsPage() {
          ══════════════════════════════════════════════════════════════ */}
       {isStaff && tab === 'pricing' && (
         <>
-          <div className="card mb-4 !p-4 bg-gradient-to-br from-emerald-50/70 to-sky-50/40 border-emerald-200/60">
+          <div className="card mb-4 !p-3 sm:!p-4 bg-gradient-to-br from-emerald-50/70 to-sky-50/40 border-emerald-200/60">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
-                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-sky-500 text-white shadow-md shadow-emerald-500/25">
+                <div className="grid h-10 w-10 sm:h-11 sm:w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-sky-500 text-white shadow-md shadow-emerald-500/25">
                   <DollarSign className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-slate-900">
+                  <div className="text-[13px] sm:text-sm font-bold text-slate-900">
                     Meal Plan Pricing
                   </div>
-                  <div className="text-xs text-slate-600 mt-0.5">
-                    Set the monthly rate for Breakfast, Half Meal, and Full Meal at each café.
+                  <div className="text-[11px] sm:text-xs text-slate-600 mt-0.5">
+                    Set the monthly rate for each plan at each café.
                   </div>
                 </div>
               </div>
@@ -563,7 +569,9 @@ export default function SubscriptionsPage() {
                   setPickingCafe(true);
                 }}
               >
-                <Plus className="h-4 w-4" /> Add Pricing
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Add Pricing</span>
+                <span className="sm:hidden">Add</span>
               </button>
             </div>
           </div>
@@ -578,7 +586,7 @@ export default function SubscriptionsPage() {
               <Store className="h-8 w-8 mx-auto mb-2 text-slate-300" />
               <div className="text-sm font-semibold text-slate-600">No cafés configured yet</div>
               <div className="text-xs mt-1">
-                Add a café outlet from the backend (Outlets table) to enable pricing.
+                Add a café outlet first to enable pricing.
               </div>
             </div>
           ) : (
@@ -600,8 +608,10 @@ export default function SubscriptionsPage() {
                 <Settings className="h-4 w-4" />
               </div>
               <div>
-                <div className="text-sm font-bold text-sky-900">Set pricing before creating subscriptions</div>
-                <div className="text-xs text-sky-800/80 mt-0.5 leading-relaxed">
+                <div className="text-[13px] sm:text-sm font-bold text-sky-900">
+                  Set pricing before creating subscriptions
+                </div>
+                <div className="text-[11px] sm:text-xs text-sky-800/80 mt-0.5 leading-relaxed">
                   Configure the monthly rate for each meal plan at each café.
                   Once pricing is set, staff can create subscriptions and the
                   rate will be picked up automatically.
@@ -618,12 +628,12 @@ export default function SubscriptionsPage() {
       {tab === 'subscriptions' && (
         <>
           <div className="card mb-4 !p-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <div className="relative flex-1 min-w-[180px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
                   className="input pl-10 pr-10"
-                  placeholder={isStudent ? 'Search by café or plan…' : 'Search subscriber, email or café…'}
+                  placeholder={isStudent ? 'Search by café or plan…' : 'Search subscriber, café…'}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
@@ -637,9 +647,10 @@ export default function SubscriptionsPage() {
 
               <button
                 onClick={() => setShowFilters((v) => !v)}
-                className={`btn-outline ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}
+                className={`btn-outline shrink-0 ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}
               >
-                <Filter className="h-4 w-4" /> Filters
+                <Filter className="h-4 w-4" />
+                <span className="hidden sm:inline">Filters</span>
                 {(outletFilter !== 'all' || statusFilter !== 'all') && (
                   <span className="ml-1 h-2 w-2 rounded-full bg-sky-500" />
                 )}
@@ -647,7 +658,7 @@ export default function SubscriptionsPage() {
             </div>
 
             {showFilters && (
-              <div className="mt-3 grid sm:grid-cols-2 gap-3 border-t border-slate-100 pt-3">
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-100 pt-3">
                 {!isStudent && (
                   <div>
                     <label className="label">Café</label>
@@ -671,11 +682,10 @@ export default function SubscriptionsPage() {
               </div>
             )}
 
-            {(search || outletFilter !== 'all' || statusFilter !== 'all') && (
+            {hasActiveFilter && (
               <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
                 <span>Showing <strong>{filtered.length}</strong> of {subs.length}</span>
-                <button
-                  onClick={() => { setSearch(''); setOutletFilter('all'); setStatusFilter('all'); }}
+                <button onClick={clearAllFilters}
                   className="text-sky-600 hover:text-sky-700 font-semibold">
                   Clear all filters
                 </button>
@@ -683,7 +693,8 @@ export default function SubscriptionsPage() {
             )}
           </div>
 
-          <div className="card overflow-hidden !p-0">
+          {/* Desktop table */}
+          <div className="hidden md:block card overflow-hidden !p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -740,7 +751,7 @@ export default function SubscriptionsPage() {
                         </td>
 
                         <td className="px-3 py-2.5">
-                          <div className="text-[11px] text-slate-700">
+                          <div className="text-[11px] text-slate-700 whitespace-nowrap">
                             {fmtDate(s.start_date)} → {fmtDate(s.end_date)}
                           </div>
                           {s.status === 'active' && (
@@ -755,7 +766,7 @@ export default function SubscriptionsPage() {
                         </td>
 
                         <td className="px-3 py-2.5 text-right">
-                          <div className="text-[12px] font-bold text-slate-800">{money(s.amount_paid)}</div>
+                          <div className="text-[12px] font-bold text-slate-800 tabular-nums">{money(s.amount_paid)}</div>
                           <div className="text-[10px] text-slate-500">
                             {PAYMENT_LABELS[s.payment_method] || s.payment_method}
                           </div>
@@ -771,21 +782,7 @@ export default function SubscriptionsPage() {
                         {isStaff && (
                           <td className="px-2 py-2.5 text-right">
                             <KebabMenu>
-                              {(close) => (
-                                <>
-                                  {s.status === 'active' && (
-                                    <MenuItem icon={Ban} label="Cancel subscription" tone="danger"
-                                      onClick={() => { close(); requestCancel(s); }} />
-                                  )}
-                                  {s.status === 'cancelled' && (
-                                    <MenuItem icon={RotateCcw} label="Reactivate" tone="success"
-                                      onClick={() => { close(); requestReactivate(s); }} />
-                                  )}
-                                  <MenuSeparator />
-                                  <MenuItem icon={Trash2} label="Delete record" tone="danger"
-                                    onClick={() => { close(); requestDelete(s); }} />
-                                </>
-                              )}
+                              {renderSubActions(s)}
                             </KebabMenu>
                           </td>
                         )}
@@ -815,11 +812,140 @@ export default function SubscriptionsPage() {
               </table>
             </div>
           </div>
+
+          {/* Mobile cards */}
+          <div className="md:hidden space-y-3">
+            {filtered.map((s) => {
+              const meta = statusMeta(s.status);
+              const StatusIcon = meta.icon;
+              const isExpiring = s.status === 'active' && s.days_remaining <= 7;
+
+              return (
+                <div key={s.id} className="card !p-0 overflow-hidden">
+                  {/* Header */}
+                  <div className="flex items-start gap-3 p-3.5">
+                    <div className="h-11 w-11 shrink-0 grid place-items-center rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-bold text-[15px]">
+                      {s.user?.full_name?.charAt(0).toUpperCase() || '?'}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-bold text-slate-900 truncate">
+                        {s.user?.full_name || '—'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {s.user?.email || s.user?.username || '—'}
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-1 flex items-center gap-1.5">
+                        <Coffee className="h-3 w-3 text-amber-500 shrink-0" />
+                        <span className="truncate">{s.outlet?.name || '—'}</span>
+                      </div>
+                    </div>
+                    <span className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ring-1 ${meta.cls}`}>
+                      <StatusIcon className="h-2.5 w-2.5" />
+                      {meta.label}
+                    </span>
+                  </div>
+
+                  {/* Plan details */}
+                  <div className="px-3.5 pb-3">
+                    <div className="text-[12px] font-semibold text-slate-800">
+                      {s.plan_name}
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                      {money(s.monthly_rate)}/mo · {s.months} month{s.months === 1 ? '' : 's'} · {fmtDate(s.start_date)} → {fmtDate(s.end_date)}
+                    </div>
+                    {s.status === 'active' && (
+                      <div className={`text-[10px] font-semibold mt-1 ${
+                        isExpiring ? 'text-amber-600' : 'text-emerald-600'
+                      }`}>
+                        {s.days_remaining > 0
+                          ? `${s.days_remaining} day${s.days_remaining === 1 ? '' : 's'} remaining`
+                          : 'Expires today'}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Paid strip */}
+                  <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100">
+                    <div className="px-3 py-2.5">
+                      <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                        Payment Method
+                      </div>
+                      <div className="text-[12px] font-semibold text-slate-700 mt-0.5">
+                        {PAYMENT_LABELS[s.payment_method] || s.payment_method}
+                      </div>
+                    </div>
+                    <div className="px-3 py-2.5 text-right">
+                      <div className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">
+                        Amount Paid
+                      </div>
+                      <div className="text-[14px] font-bold text-emerald-700 mt-0.5 tabular-nums">
+                        {money(s.amount_paid)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  {isStaff && (
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                      {s.status === 'active' && (
+                        <button
+                          onClick={() => requestCancel(s)}
+                          className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-[11px] font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 transition"
+                        >
+                          <Ban className="h-3.5 w-3.5" /> Cancel
+                        </button>
+                      )}
+                      {s.status === 'cancelled' && (
+                        <button
+                          onClick={() => requestReactivate(s)}
+                          className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-emerald-600 active:bg-emerald-700 transition"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Reactivate
+                        </button>
+                      )}
+                      <button
+                        onClick={() => requestDelete(s)}
+                        className="flex items-center justify-center rounded-lg border border-red-200 bg-white px-3 py-2 text-[11px] font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 transition shrink-0"
+                        title="Delete record"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {!filtered.length && !loading && (
+              <div className="card py-14 text-center text-slate-400">
+                <UtensilsCrossed className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+                <div className="text-[12px] font-semibold text-slate-600">
+                  {subs.length
+                    ? 'No subscriptions match the filters.'
+                    : isStudent
+                      ? 'You have no meal subscriptions yet.'
+                      : 'No subscriptions yet.'}
+                </div>
+                {isStaff && !subs.length && (
+                  <button onClick={openCreateModal} className="btn-primary mt-4 inline-flex">
+                    <Plus className="h-4 w-4" /> Add first subscription
+                  </button>
+                )}
+              </div>
+            )}
+
+            {loading && !subs.length && (
+              <div className="card py-14 text-center">
+                <Loader2 className="h-6 w-6 animate-spin mx-auto text-sky-500" />
+                <div className="text-[12px] text-slate-500 mt-2">Loading…</div>
+              </div>
+            )}
+          </div>
         </>
       )}
 
       {/* ══════════════════════════════════════════════════════════════
-         CAFÉ PICKER MODAL — "Add Pricing"
+         CAFÉ PICKER MODAL
          ══════════════════════════════════════════════════════════════ */}
       <Modal
         open={pickingCafe}
@@ -828,11 +954,10 @@ export default function SubscriptionsPage() {
         maxWidth="max-w-md"
       >
         <div className="space-y-4">
-          <div className="rounded-xl bg-sky-50 p-3 text-xs text-sky-800 ring-1 ring-sky-100 flex items-start gap-2">
+          <div className="rounded-xl bg-sky-50 p-3 text-[12px] text-sky-800 ring-1 ring-sky-100 flex items-start gap-2">
             <Store className="h-4 w-4 mt-0.5 shrink-0" />
             <span>
-              Pick a café to configure its meal plan pricing. You can set
-              rates for Breakfast, Half Meal, and Full Meal.
+              Pick a café to configure its meal plan pricing.
             </span>
           </div>
 
@@ -849,7 +974,7 @@ export default function SubscriptionsPage() {
                   <button
                     key={cafe.id}
                     onClick={() => openPriceEditor(cafe)}
-                    className="w-full flex items-center gap-3 rounded-xl border-2 border-slate-200 bg-white p-3 text-left transition hover:border-sky-400 hover:bg-sky-50/40"
+                    className="w-full flex items-center gap-3 rounded-xl border-2 border-slate-200 bg-white p-3 text-left transition hover:border-sky-400 hover:bg-sky-50/40 active:bg-sky-50"
                   >
                     <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white shadow-md shadow-sky-500/20">
                       <Coffee className="h-5 w-5" />
@@ -884,7 +1009,7 @@ export default function SubscriptionsPage() {
           )}
 
           <div className="flex justify-end pt-4 border-t border-slate-100">
-            <button onClick={() => setPickingCafe(false)} className="btn-outline">
+            <button onClick={() => setPickingCafe(false)} className="btn-outline w-full sm:w-auto">
               Cancel
             </button>
           </div>
@@ -935,8 +1060,9 @@ export default function SubscriptionsPage() {
                     <input
                       type="number"
                       min={0}
+                      inputMode="decimal"
                       disabled={!p.available}
-                      className="input disabled:bg-slate-50 disabled:text-slate-400"
+                      className="input disabled:bg-slate-50 disabled:text-slate-400 tabular-nums"
                       placeholder="e.g. 60000"
                       value={p.monthly_rate ?? ''}
                       onChange={(e) => updatePlanPrice(i, {
@@ -948,9 +1074,11 @@ export default function SubscriptionsPage() {
               ))}
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditingPrices(null)} className="btn-outline">Cancel</button>
-              <button onClick={savePrices} disabled={priceSaving} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditingPrices(null)} className="btn-outline w-full sm:w-auto">
+                Cancel
+              </button>
+              <button onClick={savePrices} disabled={priceSaving} className="btn-primary w-full sm:w-auto">
                 {priceSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 Save Pricing
               </button>
@@ -975,8 +1103,8 @@ export default function SubscriptionsPage() {
           const expectedTotal = (Number(creating.monthly_rate) || 0) * (Number(creating.months) || 1);
 
           return (
-            <div className="space-y-5">
-              <div className="grid sm:grid-cols-2 gap-4">
+            <div className="space-y-4 sm:space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
                   <label className="label">Subscriber</label>
                   <select className="input" value={creating.user_id}
@@ -1034,7 +1162,7 @@ export default function SubscriptionsPage() {
                 <>
                   <div>
                     <label className="label">Meal Plan</label>
-                    <div className="grid sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       {availablePlans.map((p) => {
                         const selected = creating.meal_type === p.key;
                         const Icon = p.key === 'breakfast' ? Coffee : UtensilsCrossed;
@@ -1058,7 +1186,7 @@ export default function SubscriptionsPage() {
                             <div className="text-[10px] text-slate-500 mt-0.5 mb-2 leading-snug">
                               {p.description}
                             </div>
-                            <div className="text-[13px] font-bold text-emerald-700">
+                            <div className="text-[13px] font-bold text-emerald-700 tabular-nums">
                               {money(p.monthly_rate ?? 0)}
                               <span className="text-[10px] font-medium text-slate-500 ml-1">/ month</span>
                             </div>
@@ -1068,9 +1196,9 @@ export default function SubscriptionsPage() {
                     </div>
                   </div>
 
-                  <div className="grid sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                     <div>
-                      <label className="label">Duration (months)</label>
+                      <label className="label">Duration</label>
                       <select className="input" value={creating.months}
                         onChange={(e) => setCreating({ ...creating, months: +e.target.value })}>
                         {[1, 2, 3, 4, 5, 6].map((m) => (
@@ -1085,7 +1213,7 @@ export default function SubscriptionsPage() {
                     </div>
                     <div>
                       <label className="label">End Date</label>
-                      <div className="input bg-slate-50 text-slate-600 cursor-not-allowed flex items-center">
+                      <div className="input bg-slate-50 text-slate-600 cursor-not-allowed flex items-center text-[12px]">
                         {(() => {
                           try {
                             const d = new Date(creating.start_date);
@@ -1097,14 +1225,14 @@ export default function SubscriptionsPage() {
                     </div>
                   </div>
 
-                  <div className="rounded-xl bg-emerald-50/50 p-4 ring-1 ring-emerald-100">
+                  <div className="rounded-xl bg-emerald-50/50 p-3 sm:p-4 ring-1 ring-emerald-100">
                     <div className="flex items-center gap-2 mb-3">
                       <Receipt className="h-4 w-4 text-emerald-600" />
                       <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
                         Payment Details
                       </span>
                     </div>
-                    <div className="grid sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                       <div>
                         <label className="label">Payment Method</label>
                         <select className="input" value={creating.payment_method}
@@ -1122,16 +1250,16 @@ export default function SubscriptionsPage() {
                           onChange={(e) => setCreating({ ...creating, payment_reference: e.target.value })} />
                       </div>
                     </div>
-                    <div className="grid sm:grid-cols-2 gap-4 mt-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 mt-4">
                       <div>
                         <label className="label">Amount Paid (MWK)</label>
-                        <input type="number" min={0} className="input"
+                        <input type="number" min={0} inputMode="decimal" className="input tabular-nums"
                           value={creating.amount_paid}
                           onChange={(e) => setCreating({ ...creating, amount_paid: e.target.value })} />
                       </div>
                       <div>
                         <label className="label">Expected Total</label>
-                        <div className="input bg-white text-slate-800 font-bold flex items-center">
+                        <div className="input bg-white text-slate-800 font-bold flex items-center tabular-nums">
                           {money(expectedTotal)}
                         </div>
                       </div>
@@ -1152,12 +1280,14 @@ export default function SubscriptionsPage() {
                       onChange={(e) => setCreating({ ...creating, notes: e.target.value })} />
                   </div>
 
-                  <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                    <button onClick={() => setCreating(null)} className="btn-outline">Cancel</button>
+                  <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+                    <button onClick={() => setCreating(null)} className="btn-outline w-full sm:w-auto">
+                      Cancel
+                    </button>
                     <button
                       onClick={saveNew}
                       disabled={saving || !creating.user_id || !creating.outlet_id || !selectedPlan}
-                      className="btn-primary"
+                      className="btn-primary w-full sm:w-auto"
                     >
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <BadgeCheck className="h-4 w-4" />}
                       Save Subscription
@@ -1193,14 +1323,16 @@ export default function SubscriptionsPage() {
               </div>
               <p className="text-sm text-slate-600 pt-1">{confirm.message}</p>
             </div>
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline">Cancel</button>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline w-full sm:w-auto">
+                Cancel
+              </button>
               <button onClick={runConfirm} disabled={confirmBusy}
-                className={
+                className={`w-full sm:w-auto ${
                   confirm.variant === 'danger' ? 'btn-danger'
                   : confirm.variant === 'success' ? 'btn-success'
                   : 'btn-primary'
-                }>
+                }`}>
                 {confirmBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : confirm.confirmLabel}
               </button>
             </div>
@@ -1221,47 +1353,31 @@ const TONES: Record<string, any> = {
   amber:   { bg: 'bg-amber-50',   text: 'text-amber-600',   ring: 'ring-amber-100',   gradient: 'from-amber-500 to-amber-400' },
 };
 
-function StatCard({ label, value, icon: Icon, tone = 'sky', sub }: {
+function StatCard({
+  label, value, icon: Icon, tone = 'sky', sub, compact = false,
+}: {
   label: string; value: string | number; icon: React.ElementType;
-  tone?: keyof typeof TONES; sub?: string;
+  tone?: keyof typeof TONES; sub?: string; compact?: boolean;
 }) {
   const t = TONES[tone];
   return (
-    <div className="card card-hover relative overflow-hidden !p-4">
+    <div className={`card card-hover relative overflow-hidden ${compact ? '!p-3 sm:!p-4' : '!p-4'}`}>
       <div className={`absolute -right-4 -top-4 h-20 w-20 rounded-full bg-gradient-to-br ${t.gradient} opacity-[0.08]`} />
-      <div className="flex items-start justify-between relative">
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">{label}</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{value}</div>
-          {sub && <div className="text-[11px] text-slate-500 mt-0.5">{sub}</div>}
+      <div className="flex items-start justify-between relative gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">
+            {label}
+          </div>
+          <div className={`mt-1 ${compact ? 'text-base sm:text-2xl' : 'text-2xl'} font-bold text-slate-900 tabular-nums break-words leading-tight`}>
+            {value}
+          </div>
+          {sub && <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 truncate">{sub}</div>}
         </div>
-        <div className={`grid h-10 w-10 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
-          <Icon className="h-5 w-5" />
+        <div className={`grid ${compact ? 'h-8 w-8 sm:h-10 sm:w-10' : 'h-10 w-10'} shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
+          <Icon className={compact ? 'h-4 w-4 sm:h-5 sm:w-5' : 'h-5 w-5'} />
         </div>
       </div>
     </div>
-  );
-}
-
-function TabButton({ active, onClick, icon: Icon, label, count, tone = 'sky' }: {
-  active: boolean; onClick: () => void; icon: React.ElementType;
-  label: string; count: number; tone?: 'sky' | 'emerald';
-}) {
-  const activeCls = tone === 'emerald'
-    ? 'text-emerald-700 border-b-2 border-emerald-500 -mb-px'
-    : 'text-sky-700 border-b-2 border-sky-500 -mb-px';
-  const countCls = tone === 'emerald'
-    ? active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
-    : active ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-600';
-  return (
-    <button onClick={onClick}
-      className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold transition ${
-        active ? activeCls : 'text-slate-500 hover:text-slate-700'
-      }`}>
-      <Icon className="h-4 w-4" />
-      {label}
-      <span className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${countCls}`}>{count}</span>
-    </button>
   );
 }
 
@@ -1281,7 +1397,7 @@ function CafePricingCard({ cafe, money, onEdit }: {
             : 'bg-red-400'
       }`} />
 
-      <div className="flex items-start justify-between mb-4 pt-1">
+      <div className="flex items-start justify-between mb-4 pt-1 gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white shadow-md shadow-sky-500/20">
             <Coffee className="h-5 w-5" />
@@ -1330,7 +1446,7 @@ function CafePricingCard({ cafe, money, onEdit }: {
             </div>
             <div className="text-right shrink-0">
               {p.available && p.monthly_rate != null ? (
-                <span className="text-[13px] font-bold text-emerald-700">
+                <span className="text-[13px] font-bold text-emerald-700 tabular-nums">
                   {money(p.monthly_rate)}
                 </span>
               ) : (
@@ -1422,7 +1538,7 @@ function KebabMenu({
       <button
         ref={btnRef}
         onClick={toggle}
-        className={`grid place-items-center h-8 w-8 rounded-lg transition ${
+        className={`grid place-items-center h-8 w-8 rounded-lg transition shrink-0 ${
           open ? 'bg-sky-100 text-sky-700' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
         }`}
         aria-label="Actions"

@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import {
   Pencil, Loader2, Plus, Trash2, RefreshCw, Search, X,
   HelpCircle, BookOpen, Store, Users, Lock, Info, Filter,
+  Eye, EyeOff,
 } from 'lucide-react';
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -145,7 +146,7 @@ export default function MenuPage() {
   const manage = canManage(user?.role);
   const isChef = user?.role === 'chef' || user?.role === 'baker';
   const isManager = ['admin', 'coo', 'manager'].includes(user?.role || '');
-  const canSeeMoney = isManager; // ← hide cost + margin from chefs/bakers
+  const canSeeMoney = isManager;
 
   /* ══════════════════════════════════════════════════════════════════
      HELPERS
@@ -169,7 +170,6 @@ export default function MenuPage() {
     return Number(myOutlet.inventory_outlet_id ?? myOutlet.id);
   }, [myOutlet]);
 
-  /* ── Which inventory items can be priced at a given outlet ── */
   const inventoryForOutlet = (outletId: number) => {
     const outlet = outlets.find((o) => Number(o.id) === Number(outletId));
     if (!outlet) return [];
@@ -177,7 +177,6 @@ export default function MenuPage() {
     return inventory.filter((i) => Number(i.outlet_id) === effectiveId);
   };
 
-  /* ── Inventory items without a menu price yet ── */
   const availableInventoryForCreate = useMemo(() => {
     if (!creating) return [];
     const oid = Number(creating.outlet_id);
@@ -196,7 +195,6 @@ export default function MenuPage() {
   const visibleItems = useMemo(() => {
     let result = [...items];
 
-    /* Chef / Baker → only their outlet (or shared pool) */
     if (isChef && myOutlet) {
       const myOutletId = Number(myOutlet.id);
       const sharedIds = new Set<number>();
@@ -209,7 +207,6 @@ export default function MenuPage() {
       result = result.filter((m) => sharedIds.has(Number(m.outlet_id)));
     }
 
-    /* Search */
     const q = search.trim().toLowerCase();
     if (q) {
       result = result.filter(
@@ -219,12 +216,10 @@ export default function MenuPage() {
       );
     }
 
-    /* Outlet filter */
     if (manage && outletFilter !== 'all') {
       result = result.filter((m) => Number(m.outlet_id) === Number(outletFilter));
     }
 
-    /* Sort by name */
     result.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
     return result;
@@ -234,6 +229,8 @@ export default function MenuPage() {
     const ids = new Set(items.map((m) => Number(m.outlet_id)));
     return outlets.filter((o) => ids.has(Number(o.id)));
   }, [items, outlets]);
+
+  const hasActiveFilter = search || outletFilter !== 'all';
 
   /* ══════════════════════════════════════════════════════════════════
      CONFIRM
@@ -343,11 +340,13 @@ export default function MenuPage() {
           <div className="flex gap-2 flex-wrap">
             <button onClick={load} disabled={loading} className="btn-outline" title="Refresh">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             {manage && (
               <button className="btn-accent" disabled={!outlets.length} onClick={openCreateModal}>
-                <Plus className="h-4 w-4" /> Set Price
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Set Price</span>
+                <span className="sm:hidden">Add</span>
               </button>
             )}
           </div>
@@ -357,7 +356,7 @@ export default function MenuPage() {
       {/* Context banner for chefs / bakers */}
       {isChef && myOutlet && (
         <div className="card mb-4 flex items-center gap-3 text-sm text-slate-700 !py-3">
-          <Store className="h-4 w-4 text-sky-500" />
+          <Store className="h-4 w-4 text-sky-500 shrink-0" />
           <span>
             You are working at <strong>{outletName(myOutlet.id)}</strong>
           </span>
@@ -368,8 +367,8 @@ export default function MenuPage() {
          TOOLBAR
          ══════════════════════════════════════════════════════════════ */}
       <div className="card mb-4 !p-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[200px]">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               className="input pl-10 pr-10"
@@ -391,9 +390,10 @@ export default function MenuPage() {
           {manage && (
             <button
               onClick={() => setShowFilters((v) => !v)}
-              className={`btn-outline ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}
+              className={`btn-outline shrink-0 ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}
             >
-              <Filter className="h-4 w-4" /> Filter
+              <Filter className="h-4 w-4" />
+              <span className="hidden sm:inline">Filter</span>
               {outletFilter !== 'all' && (
                 <span className="ml-1 h-2 w-2 rounded-full bg-sky-500" />
               )}
@@ -419,7 +419,7 @@ export default function MenuPage() {
           </div>
         )}
 
-        {(search || outletFilter !== 'all') && (
+        {hasActiveFilter && (
           <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
             <span>
               Showing <strong>{visibleItems.length}</strong> of {items.length} prices
@@ -435,48 +435,27 @@ export default function MenuPage() {
       </div>
 
       {/* ══════════════════════════════════════════════════════════════
-         COMPACT TABLE
-         ─────────────────────────────────────────────────────────────
-         Font sizes reduced: text-[12px] base, [11px] header, [10px] sub
-         Padding reduced to fit within a single viewport.
+         DESKTOP TABLE
          ══════════════════════════════════════════════════════════════ */}
-      <div className="card overflow-hidden !p-0">
+      <div className="hidden md:block card overflow-hidden !p-0">
         <div className="overflow-x-auto">
           <table className="w-full text-[12px]">
             <thead>
               <tr className="bg-slate-50/70 border-b border-slate-100">
-                <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                  Item
-                </th>
-                <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                  Outlet
-                </th>
-                <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                  Stock
-                </th>
-                <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                  Portions
-                </th>
-                <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                  Price
-                </th>
+                <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Item</th>
+                <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Outlet</th>
+                <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Stock</th>
+                <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Portions</th>
+                <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Price</th>
                 {canSeeMoney && (
-                  <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                    Cost
-                  </th>
+                  <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Cost</th>
                 )}
                 {canSeeMoney && (
-                  <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                    Margin
-                  </th>
+                  <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Margin</th>
                 )}
-                <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                  Status
-                </th>
+                <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Status</th>
                 {manage && (
-                  <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">
-                    Actions
-                  </th>
+                  <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5 py-2">Actions</th>
                 )}
               </tr>
             </thead>
@@ -496,23 +475,23 @@ export default function MenuPage() {
                     <td className="px-2.5 py-2 text-slate-600 whitespace-nowrap">
                       {outletName(m.outlet_id)}
                     </td>
-                    <td className="px-2.5 py-2 text-right text-slate-700 whitespace-nowrap">
+                    <td className="px-2.5 py-2 text-right text-slate-700 whitespace-nowrap tabular-nums">
                       {num(m.stock_quantity)} <span className="text-slate-400 text-[10px]">{m.unit}</span>
                     </td>
-                    <td className="px-2.5 py-2 text-right font-semibold text-brand-700 whitespace-nowrap">
+                    <td className="px-2.5 py-2 text-right font-semibold text-brand-700 whitespace-nowrap tabular-nums">
                       {num(m.total_portions)}{' '}
                       <span className="text-slate-400 text-[10px] font-normal">{m.portion_unit}</span>
                     </td>
-                    <td className="px-2.5 py-2 text-right font-bold text-slate-900 whitespace-nowrap">
+                    <td className="px-2.5 py-2 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
                       {money(m.price)}
                     </td>
                     {canSeeMoney && (
-                      <td className="px-2.5 py-2 text-right text-slate-600 whitespace-nowrap">
+                      <td className="px-2.5 py-2 text-right text-slate-600 whitespace-nowrap tabular-nums">
                         {money(m.cost_price)}
                       </td>
                     )}
                     {canSeeMoney && (
-                      <td className="px-2.5 py-2 text-right font-semibold text-emerald-700 whitespace-nowrap">
+                      <td className="px-2.5 py-2 text-right font-semibold text-emerald-700 whitespace-nowrap tabular-nums">
                         {money(margin)}{' '}
                         <span className="text-slate-400 text-[10px] font-normal">({pct}%)</span>
                       </td>
@@ -586,8 +565,141 @@ export default function MenuPage() {
         </div>
       </div>
 
+      {/* ══════════════════════════════════════════════════════════════
+         MOBILE CARDS
+         ══════════════════════════════════════════════════════════════ */}
+      <div className="md:hidden space-y-3">
+        {visibleItems.map((m) => {
+          const margin = m.price - m.cost_price;
+          const pct = m.price ? ((margin / m.price) * 100).toFixed(0) : '0';
+
+          return (
+            <div key={m.id} className="card !p-0 overflow-hidden">
+              {/* Header */}
+              <div className="flex items-start gap-3 p-3.5">
+                <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ring-1 ${
+                  m.is_available
+                    ? 'bg-emerald-50 text-emerald-600 ring-emerald-100'
+                    : 'bg-slate-100 text-slate-500 ring-slate-200'
+                }`}>
+                  <BookOpen className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-bold text-slate-900 truncate">
+                    {m.name || '—'}
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                    {outletName(m.outlet_id)}
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                    {num(m.stock_quantity)} {m.unit || ''} in stock
+                    {m.total_portions > 0 && (
+                      <> · {num(m.total_portions)} {m.portion_unit || 'portions'}</>
+                    )}
+                  </div>
+                </div>
+                {m.is_available ? (
+                  <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-700 ring-1 ring-emerald-200">
+                    <Eye className="h-2.5 w-2.5" /> Live
+                  </span>
+                ) : (
+                  <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-600 ring-1 ring-slate-200">
+                    <EyeOff className="h-2.5 w-2.5" /> Hidden
+                  </span>
+                )}
+              </div>
+
+              {/* Price / Cost / Margin strip */}
+              <div className={`grid ${
+                canSeeMoney ? 'grid-cols-3' : 'grid-cols-1'
+              } divide-x divide-slate-100 border-t border-slate-100`}>
+                <div className="px-3 py-2.5">
+                  <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                    Price
+                  </div>
+                  <div className="text-[14px] font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {money(m.price)}
+                  </div>
+                  <div className="text-[9px] text-slate-400">per {m.portion_unit || 'portion'}</div>
+                </div>
+
+                {canSeeMoney && (
+                  <div className="px-3 py-2.5">
+                    <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">
+                      Cost
+                    </div>
+                    <div className="text-[13px] font-semibold text-slate-700 mt-0.5 tabular-nums">
+                      {money(m.cost_price)}
+                    </div>
+                    <div className="text-[9px] text-slate-400">per portion</div>
+                  </div>
+                )}
+
+                {canSeeMoney && (
+                  <div className={`px-3 py-2.5 ${
+                    margin >= 0 ? 'bg-emerald-50/40' : 'bg-red-50/40'
+                  }`}>
+                    <div className={`text-[9px] uppercase tracking-wider font-bold ${
+                      margin >= 0 ? 'text-emerald-700' : 'text-red-700'
+                    }`}>
+                      Margin
+                    </div>
+                    <div className={`text-[13px] font-bold mt-0.5 tabular-nums ${
+                      margin >= 0 ? 'text-emerald-700' : 'text-red-700'
+                    }`}>
+                      {money(margin)}
+                    </div>
+                    <div className="text-[9px] text-slate-500">{pct}%</div>
+                  </div>
+                )}
+              </div>
+
+              {/* Actions */}
+              {manage && (
+                <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                  <button
+                    onClick={() => setEditing({ ...m })}
+                    className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition"
+                  >
+                    <Pencil className="h-3.5 w-3.5" /> Edit Price
+                  </button>
+                  <button
+                    onClick={() => requestDelete(m)}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-[11px] font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 transition shrink-0"
+                    title="Remove from menu"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {!visibleItems.length && !loading && (
+          <div className="card py-14 text-center text-slate-400">
+            <BookOpen className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+            <div className="text-[12px] font-semibold text-slate-600">
+              {items.length ? 'No prices match the filters.' : 'No prices set yet.'}
+            </div>
+            {manage && !items.length && (
+              <button onClick={openCreateModal} className="btn-primary mt-4 inline-flex">
+                <Plus className="h-4 w-4" /> Set first price
+              </button>
+            )}
+          </div>
+        )}
+
+        {loading && !items.length && (
+          <div className="card py-14 text-center">
+            <Loader2 className="h-6 w-6 animate-spin mx-auto text-sky-500" />
+            <div className="text-[12px] text-slate-500 mt-2">Loading menu prices…</div>
+          </div>
+        )}
+      </div>
+
       {/* ════════════════════════════════════════════════════════════════
-         EDIT MODAL — price only
+         EDIT MODAL
          ════════════════════════════════════════════════════════════════ */}
       <Modal
         open={!!editing}
@@ -599,7 +711,7 @@ export default function MenuPage() {
           <div className="space-y-4">
             <div className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900 ring-1 ring-sky-100">
               <strong>{editing.name}</strong>
-              <div className="text-xs mt-1 text-sky-800">
+              <div className="text-xs mt-1 text-sky-800 tabular-nums">
                 {num(editing.stock_quantity)} {editing.unit} in stock ·{' '}
                 {editing.portions_per_unit} {editing.portion_unit}/{editing.unit} ·{' '}
                 {num(editing.total_portions)} {editing.portion_unit} available
@@ -612,7 +724,8 @@ export default function MenuPage() {
                 type="number"
                 step="0.01"
                 min={0}
-                className="input"
+                inputMode="decimal"
+                className="input tabular-nums"
                 autoFocus
                 value={editing.price}
                 onChange={(e) =>
@@ -621,7 +734,7 @@ export default function MenuPage() {
               />
               {canSeeMoney && (
                 <p className="mt-1 text-xs text-slate-500">
-                  Cost per portion: <strong>{money(editing.cost_price)}</strong>
+                  Cost per portion: <strong className="tabular-nums">{money(editing.cost_price)}</strong>
                 </p>
               )}
             </div>
@@ -633,16 +746,16 @@ export default function MenuPage() {
                 onChange={(e) =>
                   setEditing({ ...editing, is_available: e.target.checked })
                 }
-                className="h-4 w-4 rounded border-slate-300"
+                className="h-4 w-4 rounded border-slate-300 shrink-0"
               />
               <span className="text-sm text-slate-700">Show on menu</span>
             </label>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditing(null)} className="btn-outline">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditing(null)} className="btn-outline w-full sm:w-auto">
                 Cancel
               </button>
-              <button onClick={saveEdit} disabled={saving} className="btn-primary">
+              <button onClick={saveEdit} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save Price'}
               </button>
             </div>
@@ -651,7 +764,7 @@ export default function MenuPage() {
       </Modal>
 
       {/* ════════════════════════════════════════════════════════════════
-         CREATE MODAL — pick inventory item + price
+         CREATE MODAL
          ════════════════════════════════════════════════════════════════ */}
       <Modal
         open={!!creating}
@@ -726,7 +839,8 @@ export default function MenuPage() {
                 type="number"
                 step="0.01"
                 min={0}
-                className="input"
+                inputMode="decimal"
+                className="input tabular-nums"
                 placeholder="e.g. 4500"
                 value={creating.price}
                 onChange={(e) =>
@@ -735,14 +849,14 @@ export default function MenuPage() {
               />
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setCreating(null)} className="btn-outline">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setCreating(null)} className="btn-outline w-full sm:w-auto">
                 Cancel
               </button>
               <button
                 onClick={saveNew}
                 disabled={saving || !creating.inventory_item_id}
-                className="btn-primary"
+                className="btn-primary w-full sm:w-auto"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save Price'}
               </button>
@@ -777,24 +891,24 @@ export default function MenuPage() {
               <p className="text-sm text-slate-600 pt-1">{confirm.message}</p>
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
               <button
                 onClick={() => setConfirm(null)}
                 disabled={confirmBusy}
-                className="btn-outline"
+                className="btn-outline w-full sm:w-auto"
               >
                 Cancel
               </button>
               <button
                 onClick={runConfirm}
                 disabled={confirmBusy}
-                className={
+                className={`w-full sm:w-auto ${
                   confirm.variant === 'danger'
                     ? 'btn-danger'
                     : confirm.variant === 'success'
                       ? 'btn-success'
                       : 'btn-primary'
-                }
+                }`}
               >
                 {confirmBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : confirm.confirmLabel}
               </button>

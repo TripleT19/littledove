@@ -5,6 +5,7 @@ import { api, getErr } from '@/lib/api';
 import { fmtMoney, fmtNum, fmtDate } from '@/lib/dates';
 import { PageHeader } from '@/components/PageHeader';
 import { Modal } from '@/components/Modal';
+import { ResponsiveTabs } from '@/components/ResponsiveTabs';
 import { getUser, User } from '@/lib/auth';
 import { toast } from 'sonner';
 import {
@@ -692,6 +693,29 @@ export default function HostelsPage() {
       },
     });
 
+  /* Build occupant kebab items once */
+  const renderOccupantActions = (o: Occupant) => (close: () => void) => (
+    <>
+      <MenuItem icon={Eye} label="View details" onClick={() => { close(); openDetail(o); }} />
+      <MenuItem icon={DollarSign} label="Record payment" tone="success"
+        onClick={() => { close(); openPayment(o); }} />
+      <MenuSeparator />
+      <MenuItem icon={LogOut} label="Check out" tone="danger"
+        onClick={() => { close(); requestCheckout(o); }} />
+    </>
+  );
+
+  /* Build room kebab items once */
+  const renderRoomActions = (r: HostelRoom) => (close: () => void) => (
+    <>
+      <MenuItem icon={Pencil} label="Edit room"
+        onClick={() => { close(); openEditRoom(r); }} />
+      <MenuSeparator />
+      <MenuItem icon={Trash2} label="Delete room" tone="danger"
+        onClick={() => { close(); requestDeleteRoom(r); }} />
+    </>
+  );
+
   /* ══════════════════════════════════════════════════════════════════
      RENDER
      ══════════════════════════════════════════════════════════════════ */
@@ -704,56 +728,65 @@ export default function HostelsPage() {
           <div className="flex gap-2 flex-wrap">
             <button onClick={load} disabled={loading} className="btn-outline">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             {tab === 'hostels' && (
               <button className="btn-accent" onClick={openNewHostel}>
-                <Plus className="h-4 w-4" /> New Hostel
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">New Hostel</span>
+                <span className="sm:hidden">New</span>
               </button>
             )}
             {tab === 'rooms' && (
               <>
                 <button className="btn-outline" onClick={() => openNewRoom()} disabled={!activeHostels.length}>
-                  <Plus className="h-4 w-4" /> Single Room
+                  <Plus className="h-4 w-4" />
+                  <span className="hidden sm:inline">Single Room</span>
+                  <span className="sm:hidden">Room</span>
                 </button>
                 <button className="btn-accent" onClick={openBulkGenerate} disabled={!activeHostels.length}>
-                  <Sparkles className="h-4 w-4" /> Generate Rooms
+                  <Sparkles className="h-4 w-4" />
+                  <span className="hidden sm:inline">Generate Rooms</span>
+                  <span className="sm:hidden">Generate</span>
                 </button>
               </>
             )}
             {tab === 'occupants' && (
               <button className="btn-accent" onClick={openNewOccupants} disabled={!activeHostels.length}>
-                <Plus className="h-4 w-4" /> Add Students
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Add Students</span>
+                <span className="sm:hidden">Add</span>
               </button>
             )}
           </div>
         }
       />
 
-      {/* Stat strip */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 mb-4">
+      {/* Stat strip — 2 cols on mobile */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 mb-4">
         <StatCard label="Active Hostels" value={num(stats.hostels)} icon={Building2} tone="sky"
-          sub={`${stats.totalBeds} total beds`} />
+          sub={`${stats.totalBeds} total beds`} compact />
         <StatCard label="Occupancy" value={`${stats.occupancyRate}%`} icon={Users}
           tone={stats.occupancyRate >= 90 ? 'amber' : 'emerald'}
-          sub={`${stats.occupiedBeds} / ${stats.totalBeds} beds`} />
-        <StatCard label="Collected This Month" value={money(stats.totalPaid)} icon={Wallet}
-          tone="emerald" sub={`Expected ${money(stats.totalExpected)}`} />
-        <StatCard label="Outstanding This Month" value={money(stats.totalBalance)} icon={AlertTriangle}
+          sub={`${stats.occupiedBeds} / ${stats.totalBeds} beds`} compact />
+        <StatCard label="Collected" value={money(stats.totalPaid)} icon={Wallet}
+          tone="emerald" sub={`Expected ${money(stats.totalExpected)}`} compact />
+        <StatCard label="Outstanding" value={money(stats.totalBalance)} icon={AlertTriangle}
           tone={stats.totalBalance > 0 ? 'amber' : 'emerald'}
-          sub={stats.totalBalance > 0 ? 'To be collected' : 'All settled'} />
+          sub={stats.totalBalance > 0 ? 'To be collected' : 'All settled'} compact />
       </div>
 
-      {/* Tabs */}
-      <div className="card !p-0 mb-4 overflow-hidden">
-        <div className="flex items-center border-b border-slate-100">
-          <TabButton active={tab === 'occupants'} onClick={() => setTab('occupants')}
-            icon={Users} label="Occupants" count={occupants.length} tone="emerald" />
-          <TabButton active={tab === 'hostels'} onClick={() => setTab('hostels')}
-            icon={Building2} label="Hostels" count={hostels.filter((h) => h.is_active).length} tone="sky" />
-          <TabButton active={tab === 'rooms'} onClick={() => setTab('rooms')}
-            icon={DoorOpen} label="Rooms" count={allRooms.length} tone="sky" />
-        </div>
+      {/* Tabs — responsive */}
+      <div className="mb-4">
+        <ResponsiveTabs
+          tabs={[
+            { key: 'occupants' as Tab, label: 'Occupants', icon: Users },
+            { key: 'hostels'   as Tab, label: 'Hostels',   icon: Building2 },
+            { key: 'rooms'     as Tab, label: 'Rooms',     icon: DoorOpen },
+          ]}
+          active={tab}
+          onChange={setTab}
+        />
       </div>
 
       {/* ══════════════════════════════════════════════════════════════
@@ -762,8 +795,8 @@ export default function HostelsPage() {
       {tab === 'occupants' && (
         <>
           <div className="card mb-4 !p-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <div className="relative flex-1 min-w-[180px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input className="input pl-10 pr-10"
                   placeholder="Search occupant, room, hostel…"
@@ -776,8 +809,9 @@ export default function HostelsPage() {
                 )}
               </div>
               <button onClick={() => setShowFilters((v) => !v)}
-                className={`btn-outline ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}>
-                <Filter className="h-4 w-4" /> Filters
+                className={`btn-outline shrink-0 ${showFilters ? '!border-sky-400 !text-sky-700' : ''}`}>
+                <Filter className="h-4 w-4" />
+                <span className="hidden sm:inline">Filters</span>
                 {(hostelFilter !== 'all' || balanceOnly) && (
                   <span className="ml-1 h-2 w-2 rounded-full bg-sky-500" />
                 )}
@@ -785,7 +819,7 @@ export default function HostelsPage() {
             </div>
 
             {showFilters && (
-              <div className="mt-3 grid sm:grid-cols-2 gap-3 border-t border-slate-100 pt-3">
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-100 pt-3">
                 <div>
                   <label className="label">Hostel</label>
                   <select className="input" value={hostelFilter}
@@ -798,7 +832,7 @@ export default function HostelsPage() {
                   <label className="flex items-center gap-3 cursor-pointer">
                     <input type="checkbox" checked={balanceOnly}
                       onChange={(e) => setBalanceOnly(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300" />
+                      className="h-4 w-4 rounded border-slate-300 shrink-0" />
                     <span className="text-[12px] font-semibold text-slate-700">
                       Show only occupants with unpaid balance
                     </span>
@@ -808,7 +842,8 @@ export default function HostelsPage() {
             )}
           </div>
 
-          <div className="card overflow-hidden !p-0">
+          {/* Desktop table */}
+          <div className="hidden md:block card overflow-hidden !p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -847,10 +882,10 @@ export default function HostelsPage() {
                           <div className="text-[12px] font-semibold text-slate-800">Room {o.room_number}</div>
                           <div className="text-[10px] text-slate-500">{o.hostel_name}</div>
                         </td>
-                        <td className="px-3 py-2.5 text-right text-[12px] text-slate-700 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right text-[12px] text-slate-700 whitespace-nowrap tabular-nums">
                           {money(o.amount_per_bed_per_month)}
                         </td>
-                        <td className="px-3 py-2.5 text-right text-[12px] font-semibold text-emerald-700 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right text-[12px] font-semibold text-emerald-700 whitespace-nowrap tabular-nums">
                           {money(o.paid_this_month)}
                           {o.prepaid_total > 0 && (
                             <div className="text-[10px] text-sky-600 font-semibold">
@@ -858,23 +893,14 @@ export default function HostelsPage() {
                             </div>
                           )}
                         </td>
-                        <td className={`px-3 py-2.5 text-right text-[12px] font-semibold whitespace-nowrap ${
+                        <td className={`px-3 py-2.5 text-right text-[12px] font-semibold whitespace-nowrap tabular-nums ${
                           hasBalance ? 'text-amber-700' : 'text-slate-400'
                         }`}>
                           {hasBalance ? money(o.balance_this_month) : '✓ Settled'}
                         </td>
                         <td className="px-2 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <KebabMenu>
-                            {(close) => (
-                              <>
-                                <MenuItem icon={Eye} label="View details" onClick={() => { close(); openDetail(o); }} />
-                                <MenuItem icon={DollarSign} label="Record payment" tone="success"
-                                  onClick={() => { close(); openPayment(o); }} />
-                                <MenuSeparator />
-                                <MenuItem icon={LogOut} label="Check out" tone="danger"
-                                  onClick={() => { close(); requestCheckout(o); }} />
-                              </>
-                            )}
+                          <KebabMenu estimatedHeight={220}>
+                            {renderOccupantActions(o)}
                           </KebabMenu>
                         </td>
                       </tr>
@@ -891,6 +917,109 @@ export default function HostelsPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* Mobile cards */}
+          <div className="md:hidden space-y-3">
+            {filteredOccupants.map((o) => {
+              const hasBalance = Number(o.balance_this_month) > 0;
+              return (
+                <div key={o.id} className="card !p-0 overflow-hidden">
+                  <button
+                    onClick={() => openDetail(o)}
+                    className="w-full text-left p-3.5 active:bg-slate-50 transition"
+                  >
+                    <div className="flex items-start gap-3 mb-2">
+                      <div className="h-11 w-11 shrink-0 grid place-items-center rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-bold text-[15px]">
+                        {o.user_name?.charAt(0).toUpperCase() || '?'}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-bold text-slate-900 truncate">{o.user_name}</div>
+                        <div className="text-[10px] text-slate-500 truncate">
+                          {o.user_username ? `@${o.user_username}` : o.user_email || '—'}
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-1">
+                          Room <strong className="text-slate-800">{o.room_number}</strong>
+                          <span className="text-slate-400 mx-1.5">·</span>
+                          {o.hostel_name}
+                        </div>
+                      </div>
+                      {hasBalance ? (
+                        <span className="shrink-0 inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-700 ring-1 ring-amber-200">
+                          Owes
+                        </span>
+                      ) : (
+                        <span className="shrink-0 inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-700 ring-1 ring-emerald-200">
+                          Settled
+                        </span>
+                      )}
+                    </div>
+                  </button>
+
+                  <div className="grid grid-cols-3 divide-x divide-slate-100 border-t border-slate-100">
+                    <div className="px-2.5 py-2.5 text-center">
+                      <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Rate</div>
+                      <div className="text-[12px] font-bold text-slate-800 mt-0.5 tabular-nums">
+                        {money(o.amount_per_bed_per_month)}
+                      </div>
+                    </div>
+                    <div className="px-2.5 py-2.5 text-center">
+                      <div className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">Paid</div>
+                      <div className="text-[12px] font-bold text-emerald-700 mt-0.5 tabular-nums">
+                        {money(o.paid_this_month)}
+                      </div>
+                      {o.prepaid_total > 0 && (
+                        <div className="text-[9px] text-sky-600 font-semibold mt-0.5">
+                          +{money(o.prepaid_total)} prepaid
+                        </div>
+                      )}
+                    </div>
+                    <div className={`px-2.5 py-2.5 text-center ${hasBalance ? 'bg-amber-50/50' : ''}`}>
+                      <div className={`text-[9px] uppercase tracking-wider font-bold ${
+                        hasBalance ? 'text-amber-700' : 'text-slate-500'
+                      }`}>Balance</div>
+                      <div className={`text-[12px] font-bold mt-0.5 tabular-nums ${
+                        hasBalance ? 'text-amber-700' : 'text-slate-400'
+                      }`}>
+                        {hasBalance ? money(o.balance_this_month) : '✓'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                    <button
+                      onClick={() => openDetail(o)}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> View
+                    </button>
+                    <button
+                      onClick={() => openPayment(o)}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-semibold text-white hover:bg-emerald-600 active:bg-emerald-700 transition"
+                    >
+                      <DollarSign className="h-3.5 w-3.5" /> Pay
+                    </button>
+                    <KebabMenu estimatedHeight={220}>
+                      {renderOccupantActions(o)}
+                    </KebabMenu>
+                  </div>
+                </div>
+              );
+            })}
+
+            {!filteredOccupants.length && !loading && (
+              <div className="card py-14 text-center text-slate-400">
+                <Users className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+                <div className="text-[12px] font-semibold text-slate-600">
+                  {occupants.length ? 'No occupants match the filters.' : 'No occupants yet.'}
+                </div>
+                {!occupants.length && (
+                  <button onClick={openNewOccupants} className="btn-primary mt-4 inline-flex">
+                    <Plus className="h-4 w-4" /> Add first student
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -946,8 +1075,8 @@ export default function HostelsPage() {
       {tab === 'rooms' && (
         <>
           <div className="card mb-4 !p-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <div className="relative flex-1 min-w-[180px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input className="input pl-10 pr-10"
                   placeholder="Search room, hostel or type…"
@@ -961,19 +1090,23 @@ export default function HostelsPage() {
               </div>
 
               {selectedCount > 0 && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button onClick={clearSelection} className="btn-outline btn-sm">
-                    <X className="h-3.5 w-3.5" /> Clear ({selectedCount})
+                    <X className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Clear ({selectedCount})</span>
+                    <span className="sm:hidden">{selectedCount}</span>
                   </button>
                   <button onClick={requestBulkDelete} className="btn-danger btn-sm">
-                    <Trash2 className="h-3.5 w-3.5" /> Delete Selected
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Delete</span>
                   </button>
                 </div>
               )}
             </div>
           </div>
 
-          <div className="card overflow-hidden !p-0">
+          {/* Desktop table */}
+          <div className="hidden md:block card overflow-hidden !p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -1041,20 +1174,12 @@ export default function HostelsPage() {
                             {r.available_beds} bed{r.available_beds === 1 ? '' : 's'} free
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-right text-[12px] font-semibold text-emerald-700 whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right text-[12px] font-semibold text-emerald-700 whitespace-nowrap tabular-nums">
                           {money(r.amount_per_bed_per_month)}
                         </td>
                         <td className="px-2 py-2.5 text-right">
-                          <KebabMenu>
-                            {(close) => (
-                              <>
-                                <MenuItem icon={Pencil} label="Edit room"
-                                  onClick={() => { close(); openEditRoom(r); }} />
-                                <MenuSeparator />
-                                <MenuItem icon={Trash2} label="Delete room" tone="danger"
-                                  onClick={() => { close(); requestDeleteRoom(r); }} />
-                              </>
-                            )}
+                          <KebabMenu estimatedHeight={200}>
+                            {renderRoomActions(r)}
                           </KebabMenu>
                         </td>
                       </tr>
@@ -1071,6 +1196,117 @@ export default function HostelsPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* Mobile cards */}
+          <div className="md:hidden space-y-3">
+            {filteredRooms.map((r) => {
+              const occupied = r.active_occupants > 0;
+              const isSelected = selectedRoomIds.has(r.id);
+              const full = r.active_occupants >= r.capacity;
+
+              return (
+                <div
+                  key={r.id}
+                  className={`card !p-0 overflow-hidden border-2 transition ${
+                    isSelected ? 'border-sky-400 bg-sky-50/40' : 'border-transparent'
+                  }`}
+                >
+                  {/* Header */}
+                  <div className="flex items-start gap-3 p-3.5">
+                    {!occupied && (
+                      <button
+                        onClick={() => toggleRoomSelection(r.id)}
+                        className={`mt-0.5 h-5 w-5 shrink-0 grid place-items-center rounded-md border-2 transition ${
+                          isSelected ? 'bg-sky-500 border-sky-500 text-white' : 'border-slate-300 bg-white'
+                        }`}
+                        aria-label={isSelected ? 'Deselect room' : 'Select room'}
+                      >
+                        {isSelected && (
+                          <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M20 6 9 17l-5-5" />
+                          </svg>
+                        )}
+                      </button>
+                    )}
+                    {occupied && (
+                      <div className="mt-0.5 h-5 w-5 shrink-0 grid place-items-center rounded-md bg-slate-100">
+                        <DoorOpen className="h-3 w-3 text-slate-400" />
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[13px] font-bold text-slate-900">Room {r.room_number}</span>
+                        <span className="text-[10px] text-slate-500 capitalize">· {r.room_type}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">{r.hostel_name}</div>
+                    </div>
+
+                    <div className="shrink-0">
+                      {full ? (
+                        <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-700 ring-1 ring-amber-200">
+                          Full
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-700 ring-1 ring-emerald-200">
+                          {r.available_beds} free
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Occupancy + rate */}
+                  <div className="grid grid-cols-2 divide-x divide-slate-100 border-t border-slate-100">
+                    <div className="px-3 py-2.5">
+                      <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Occupancy</div>
+                      <div className={`text-[13px] font-bold mt-0.5 tabular-nums ${
+                        full ? 'text-amber-700' : 'text-slate-800'
+                      }`}>
+                        {r.active_occupants} / {r.capacity}
+                      </div>
+                    </div>
+                    <div className="px-3 py-2.5 text-right">
+                      <div className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">Rate / Bed / Mo</div>
+                      <div className="text-[13px] font-bold text-emerald-700 mt-0.5 tabular-nums">
+                        {money(r.amount_per_bed_per_month)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                    <button
+                      onClick={() => openEditRoom(r)}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition"
+                    >
+                      <Pencil className="h-3.5 w-3.5" /> Edit
+                    </button>
+                    <button
+                      onClick={() => requestDeleteRoom(r)}
+                      disabled={occupied}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-[11px] font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {!filteredRooms.length && !loading && (
+              <div className="card py-14 text-center text-slate-400">
+                <DoorOpen className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+                <div className="text-[12px] font-semibold text-slate-600">
+                  {allRooms.length ? 'No rooms match the search.' : 'No rooms yet.'}
+                </div>
+                {!allRooms.length && (
+                  <button onClick={openBulkGenerate} className="btn-primary mt-4 inline-flex">
+                    <Sparkles className="h-4 w-4" /> Generate rooms
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -1105,9 +1341,11 @@ export default function HostelsPage() {
                 {outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
               </select>
             </div>
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditingHostel(null)} className="btn-outline">Cancel</button>
-              <button onClick={saveHostel} disabled={saving} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditingHostel(null)} className="btn-outline w-full sm:w-auto">
+                Cancel
+              </button>
+              <button onClick={saveHostel} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : editingHostel.id ? 'Save Changes' : 'Create Hostel'}
               </button>
             </div>
@@ -1130,7 +1368,7 @@ export default function HostelsPage() {
                 {activeHostels.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
               </select>
             </div>
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Room Number <span className="text-red-500">*</span></label>
                 <input className="input" placeholder="e.g. A101"
@@ -1148,23 +1386,25 @@ export default function HostelsPage() {
                 </select>
               </div>
             </div>
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Capacity (beds) <span className="text-red-500">*</span></label>
-                <input type="number" min={1} max={20} className="input"
+                <input type="number" min={1} max={20} inputMode="numeric" className="input tabular-nums"
                   value={editingRoom.capacity}
                   onChange={(e) => setEditingRoom({ ...editingRoom, capacity: Number(e.target.value) || 1 })} />
               </div>
               <div>
                 <label className="label">Amount per Bed / Month <span className="text-red-500">*</span></label>
-                <input type="number" min={0} className="input"
+                <input type="number" min={0} inputMode="decimal" className="input tabular-nums"
                   value={editingRoom.amount_per_bed_per_month}
                   onChange={(e) => setEditingRoom({ ...editingRoom, amount_per_bed_per_month: Number(e.target.value) || 0 })} />
               </div>
             </div>
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setEditingRoom(null)} className="btn-outline">Cancel</button>
-              <button onClick={saveRoom} disabled={saving} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setEditingRoom(null)} className="btn-outline w-full sm:w-auto">
+                Cancel
+              </button>
+              <button onClick={saveRoom} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : editingRoom.id ? 'Save Changes' : 'Add Room'}
               </button>
             </div>
@@ -1180,18 +1420,17 @@ export default function HostelsPage() {
         {bulkGenerating && (
           <div className="space-y-5">
 
-            <div className="rounded-xl bg-gradient-to-r from-sky-50 to-emerald-50 border border-sky-100 p-3.5 flex items-start gap-3">
+            <div className="rounded-xl bg-gradient-to-r from-sky-50 to-emerald-50 border border-sky-100 p-3 sm:p-3.5 flex items-start gap-3">
               <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-sky-600 ring-1 ring-sky-100 shadow-sm">
                 <Sparkles className="h-4 w-4" />
               </div>
               <div className="text-[11px] text-slate-700 leading-relaxed">
                 Pick a hostel, a prefix (e.g. <code>LD</code>) and how many
-                rooms. The system will number them sequentially:
-                <strong> LD01, LD02, LD03…</strong>
+                rooms. Numbered sequentially: <strong>LD01, LD02, LD03…</strong>
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Hostel <span className="text-red-500">*</span></label>
                 <select className="input" value={bulkGenerating.hostel_id}
@@ -1216,7 +1455,7 @@ export default function HostelsPage() {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
               <div>
                 <label className="label">Prefix <span className="text-red-500">*</span></label>
                 <input className="input uppercase" placeholder="e.g. LD"
@@ -1225,28 +1464,28 @@ export default function HostelsPage() {
               </div>
               <div>
                 <label className="label">Starting Number</label>
-                <input type="number" min={1} className="input"
+                <input type="number" min={1} inputMode="numeric" className="input tabular-nums"
                   value={bulkGenerating.start_number}
                   onChange={(e) => setBulkGenerating({ ...bulkGenerating, start_number: Number(e.target.value) || 1 })} />
               </div>
               <div>
                 <label className="label">How Many Rooms <span className="text-red-500">*</span></label>
-                <input type="number" min={1} max={200} className="input"
+                <input type="number" min={1} max={200} inputMode="numeric" className="input tabular-nums"
                   value={bulkGenerating.count}
                   onChange={(e) => setBulkGenerating({ ...bulkGenerating, count: Number(e.target.value) || 1 })} />
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Capacity per Room <span className="text-red-500">*</span></label>
-                <input type="number" min={1} max={20} className="input"
+                <input type="number" min={1} max={20} inputMode="numeric" className="input tabular-nums"
                   value={bulkGenerating.capacity}
                   onChange={(e) => setBulkGenerating({ ...bulkGenerating, capacity: Number(e.target.value) || 1 })} />
               </div>
               <div>
                 <label className="label">Amount per Bed / Month <span className="text-red-500">*</span></label>
-                <input type="number" min={0} className="input"
+                <input type="number" min={0} inputMode="decimal" className="input tabular-nums"
                   value={bulkGenerating.amount_per_bed_per_month}
                   onChange={(e) => setBulkGenerating({ ...bulkGenerating, amount_per_bed_per_month: Number(e.target.value) || 0 })} />
               </div>
@@ -1255,9 +1494,7 @@ export default function HostelsPage() {
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
               <div className="flex items-center gap-2 mb-2">
                 <Layers className="h-3.5 w-3.5 text-slate-500" />
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  Preview
-                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Preview</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {bulkPreview.map((code) => (
@@ -1279,9 +1516,9 @@ export default function HostelsPage() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setBulkGenerating(null)} className="btn-outline">Cancel</button>
-              <button onClick={saveBulkRooms} disabled={saving} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setBulkGenerating(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
+              <button onClick={saveBulkRooms} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
                 Generate {bulkGenerating.count} Room{bulkGenerating.count === 1 ? '' : 's'}
               </button>
@@ -1325,7 +1562,7 @@ export default function HostelsPage() {
           return (
             <div className="space-y-4">
 
-              <div className="grid sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
                   <label className="label">Hostel <span className="text-red-500">*</span></label>
                   <select
@@ -1366,8 +1603,8 @@ export default function HostelsPage() {
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                     Students ({rowCount})
                   </span>
-                  <span className="text-[10px] text-slate-500">
-                    Beds available per room update as you assign students
+                  <span className="text-[10px] text-slate-500 hidden sm:inline">
+                    Beds per room update as you assign students
                   </span>
                 </div>
 
@@ -1379,67 +1616,60 @@ export default function HostelsPage() {
                     const overflow = pickedRow ? pickedRow.remaining <= 0 : false;
 
                     return (
-                      <div key={idx} className="grid grid-cols-12 gap-2 p-3 items-start">
-                        <div className="col-span-12 sm:col-span-5">
-                          <label className="sm:hidden text-[10px] font-semibold text-slate-500 mb-1 block">
-                            Name
-                          </label>
-                          <input
-                            className="input"
-                            placeholder={`Student ${idx + 1} full name`}
-                            value={s.name}
-                            onChange={(e) => updateStudentRow(idx, { name: e.target.value })}
-                          />
-                        </div>
-
-                        <div className="col-span-9 sm:col-span-5">
-                          <label className="sm:hidden text-[10px] font-semibold text-slate-500 mb-1 block">
-                            Room
-                          </label>
-                          <select
-                            className="input"
-                            value={s.room_id}
-                            disabled={!creatingOccupants.hostel_id}
-                            onChange={(e) =>
-                              updateStudentRow(idx, {
-                                room_id: e.target.value ? Number(e.target.value) : '',
-                              })
-                            }
-                          >
-                            <option value="">
-                              {creatingOccupants.hostel_id ? '— Room —' : '— Pick a hostel first —'}
-                            </option>
-                            {rowRooms.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                Room {r.room_number} · {r.room_type} · {r.remaining} free ·{' '}
-                                {money(r.amount_per_bed_per_month)}/mo
-                              </option>
-                            ))}
-                          </select>
-
-                          {overflow && pickedRow && (
-                            <p className="mt-1 text-[10px] text-amber-600">
-                              Room {pickedRow.room_number} is now full for this batch — pick another room.
-                            </p>
-                          )}
-
-                          {creatingOccupants.hostel_id && rowRooms.length === 0 && (
-                            <p className="mt-1 text-[10px] text-amber-600">
-                              No beds remaining in this hostel for new students.
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="col-span-3 sm:col-span-2 flex justify-end pt-[2px] sm:pt-0">
+                      <div key={idx} className="p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                            Student {idx + 1}
+                          </span>
                           <button
                             onClick={() => removeStudentRow(idx)}
                             disabled={rowCount === 1}
                             title={rowCount === 1 ? 'At least one student required' : 'Remove this student'}
-                            className="grid h-9 w-9 place-items-center rounded-lg text-red-500 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            className="grid h-7 w-7 place-items-center rounded-lg text-red-500 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
+
+                        <input
+                          className="input"
+                          placeholder={`Student ${idx + 1} full name`}
+                          value={s.name}
+                          onChange={(e) => updateStudentRow(idx, { name: e.target.value })}
+                        />
+
+                        <select
+                          className="input"
+                          value={s.room_id}
+                          disabled={!creatingOccupants.hostel_id}
+                          onChange={(e) =>
+                            updateStudentRow(idx, {
+                              room_id: e.target.value ? Number(e.target.value) : '',
+                            })
+                          }
+                        >
+                          <option value="">
+                            {creatingOccupants.hostel_id ? '— Pick a room —' : '— Pick a hostel first —'}
+                          </option>
+                          {rowRooms.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              Room {r.room_number} · {r.room_type} · {r.remaining} free ·{' '}
+                              {money(r.amount_per_bed_per_month)}/mo
+                            </option>
+                          ))}
+                        </select>
+
+                        {overflow && pickedRow && (
+                          <p className="text-[10px] text-amber-600">
+                            Room {pickedRow.room_number} is now full for this batch — pick another room.
+                          </p>
+                        )}
+
+                        {creatingOccupants.hostel_id && rowRooms.length === 0 && (
+                          <p className="text-[10px] text-amber-600">
+                            No beds remaining in this hostel for new students.
+                          </p>
+                        )}
                       </div>
                     );
                   })}
@@ -1461,11 +1691,11 @@ export default function HostelsPage() {
                 </p>
               )}
 
-              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                <button onClick={() => setCreatingOccupants(null)} className="btn-outline">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+                <button onClick={() => setCreatingOccupants(null)} className="btn-outline w-full sm:w-auto">
                   Cancel
                 </button>
-                <button onClick={saveOccupants} disabled={saving} className="btn-primary">
+                <button onClick={saveOccupants} disabled={saving} className="btn-primary w-full sm:w-auto">
                   {saving ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
@@ -1486,25 +1716,25 @@ export default function HostelsPage() {
         title={paying ? `Record Payment · ${paying.user_name}` : ''} maxWidth="max-w-lg">
         {paying && (
           <div className="space-y-4">
-            <div className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-100 grid grid-cols-3 gap-3 text-center">
+            <div className="rounded-xl bg-slate-50 p-3 sm:p-4 ring-1 ring-slate-100 grid grid-cols-3 gap-2 sm:gap-3 text-center">
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Rate</div>
-                <div className="text-[13px] font-bold text-slate-900 mt-1">{money(paying.amount_per_bed_per_month)}</div>
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Rate</div>
+                <div className="text-[12px] sm:text-[13px] font-bold text-slate-900 mt-1 tabular-nums">{money(paying.amount_per_bed_per_month)}</div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-emerald-600 font-semibold">Paid ({monthLabel(paying.current_month)})</div>
-                <div className="text-[13px] font-bold text-emerald-700 mt-1">{money(paying.paid_this_month)}</div>
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-emerald-600 font-semibold">Paid</div>
+                <div className="text-[12px] sm:text-[13px] font-bold text-emerald-700 mt-1 tabular-nums">{money(paying.paid_this_month)}</div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-amber-600 font-semibold">Balance</div>
-                <div className="text-[13px] font-bold text-amber-700 mt-1">{money(paying.balance_this_month)}</div>
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-amber-600 font-semibold">Balance</div>
+                <div className="text-[12px] sm:text-[13px] font-bold text-amber-700 mt-1 tabular-nums">{money(paying.balance_this_month)}</div>
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
                 <label className="label">Amount <span className="text-red-500">*</span></label>
-                <input type="number" min={0} className="input"
+                <input type="number" min={0} inputMode="decimal" className="input tabular-nums"
                   value={(paying as any)._amount}
                   onChange={(e) => setPaying({ ...paying, _amount: Number(e.target.value) || 0 } as any)} />
               </div>
@@ -1545,21 +1775,19 @@ export default function HostelsPage() {
               </div>
             </div>
 
-            {/* Auto-distribution hint */}
             <div className="rounded-xl bg-sky-50 border border-sky-100 p-3 flex items-start gap-2.5">
               <div className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white text-sky-600 ring-1 ring-sky-100">
                 <Wallet className="h-3.5 w-3.5" />
               </div>
               <p className="text-[11px] text-slate-700 leading-relaxed pt-0.5">
                 If the amount exceeds <strong>{money(paying.amount_per_bed_per_month)}</strong>{' '}
-                (the monthly rate), the surplus is applied to the following months
-                automatically — one full month at a time — until it's fully dispersed.
+                (the monthly rate), the surplus is applied to the following months automatically.
               </p>
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setPaying(null)} className="btn-outline">Cancel</button>
-              <button onClick={submitPayment} disabled={saving} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setPaying(null)} className="btn-outline w-full sm:w-auto">Cancel</button>
+              <button onClick={submitPayment} disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
                 Record Payment
               </button>
@@ -1574,71 +1802,77 @@ export default function HostelsPage() {
       <Modal open={!!viewing} onClose={() => setViewing(null)}
         title={viewing ? `Payments · ${viewing.user_name}` : ''} maxWidth="max-w-3xl">
         {viewing && (
-          <div className="space-y-5">
-            {/* Header banner */}
-            <div className="rounded-xl bg-gradient-to-br from-sky-50 via-white to-emerald-50 border border-sky-100 p-4 flex items-start gap-4">
-              <div className="h-14 w-14 shrink-0 grid place-items-center rounded-2xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-bold text-xl shadow-md shadow-sky-500/20">
+          <div className="space-y-4 sm:space-y-5">
+            {/* Header */}
+            <div className="rounded-xl bg-gradient-to-br from-sky-50 via-white to-emerald-50 border border-sky-100 p-3 sm:p-4 flex items-start gap-3 sm:gap-4">
+              <div className="h-11 w-11 sm:h-14 sm:w-14 shrink-0 grid place-items-center rounded-2xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-bold text-[15px] sm:text-xl shadow-md shadow-sky-500/20">
                 {viewing.user_name?.charAt(0).toUpperCase() || '?'}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-bold text-slate-900">{viewing.user_name}</div>
-                <div className="text-[12px] text-slate-600 mt-0.5 flex items-center gap-3 flex-wrap">
+                <div className="text-[14px] sm:text-[15px] font-bold text-slate-900 truncate">{viewing.user_name}</div>
+                <div className="text-[11px] sm:text-[12px] text-slate-600 mt-0.5 flex items-center gap-2 sm:gap-3 flex-wrap">
                   {viewing.user_username && (
-                    <span className="inline-flex items-center gap-1"><AtSign className="h-3 w-3 text-slate-400" /> {viewing.user_username}</span>
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <AtSign className="h-3 w-3 text-slate-400 shrink-0" />
+                      <span className="truncate">{viewing.user_username}</span>
+                    </span>
                   )}
                   {viewing.user_email && (
-                    <span className="inline-flex items-center gap-1"><Mail className="h-3 w-3 text-slate-400" /> {viewing.user_email}</span>
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <Mail className="h-3 w-3 text-slate-400 shrink-0" />
+                      <span className="truncate">{viewing.user_email}</span>
+                    </span>
                   )}
                 </div>
-                <div className="text-[12px] text-slate-600 mt-1.5 flex items-center gap-3 flex-wrap">
+                <div className="text-[11px] sm:text-[12px] text-slate-600 mt-1.5 flex items-center gap-2 sm:gap-3 flex-wrap">
                   <span className="inline-flex items-center gap-1"><Home className="h-3 w-3 text-slate-400" /> {viewing.hostel_name}</span>
                   <span className="inline-flex items-center gap-1"><Bed className="h-3 w-3 text-slate-400" /> Room {viewing.room_number}</span>
-                  <span className="inline-flex items-center gap-1"><Calendar className="h-3 w-3 text-slate-400" /> Since {fmtDate(viewing.check_in)}</span>
+                  <span className="inline-flex items-center gap-1"><Calendar className="h-3 w-3 text-slate-400" /> {fmtDate(viewing.check_in)}</span>
                 </div>
               </div>
             </div>
 
-            {/* 4 summary tiles */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-center">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Monthly Rate</div>
-                <div className="text-[14px] font-bold text-slate-900 mt-1">{money(viewing.amount_per_bed_per_month)}</div>
+            {/* 4 summary tiles — 2 cols on mobile */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-2.5 sm:p-3 text-center">
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-500 font-bold">Monthly Rate</div>
+                <div className="text-[12px] sm:text-[14px] font-bold text-slate-900 mt-1 tabular-nums">{money(viewing.amount_per_bed_per_month)}</div>
               </div>
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-center">
-                <div className="text-[10px] uppercase tracking-wider text-emerald-700 font-bold">Total Paid</div>
-                <div className="text-[14px] font-bold text-emerald-700 mt-1">{money(viewing.total_paid)}</div>
-                <div className="text-[10px] text-emerald-600/80 mt-0.5">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 sm:p-3 text-center">
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-emerald-700 font-bold">Total Paid</div>
+                <div className="text-[12px] sm:text-[14px] font-bold text-emerald-700 mt-1 tabular-nums">{money(viewing.total_paid)}</div>
+                <div className="text-[9px] sm:text-[10px] text-emerald-600/80 mt-0.5">
                   {viewing.paid_months_count} month{viewing.paid_months_count === 1 ? '' : 's'}
                 </div>
               </div>
-              <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-center">
-                <div className="text-[10px] uppercase tracking-wider text-sky-700 font-bold">Prepaid (Advance)</div>
-                <div className="text-[14px] font-bold text-sky-700 mt-1">{money(viewing.prepaid_total)}</div>
-                <div className="text-[10px] text-sky-600/80 mt-0.5">
+              <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-2.5 sm:p-3 text-center">
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-sky-700 font-bold">Prepaid</div>
+                <div className="text-[12px] sm:text-[14px] font-bold text-sky-700 mt-1 tabular-nums">{money(viewing.prepaid_total)}</div>
+                <div className="text-[9px] sm:text-[10px] text-sky-600/80 mt-0.5">
                   {viewing.prepaid_months_count > 0
-                    ? `${viewing.prepaid_months_count} month${viewing.prepaid_months_count === 1 ? '' : 's'} ahead`
+                    ? `${viewing.prepaid_months_count} mo ahead`
                     : 'None'}
                 </div>
               </div>
-              <div className={`rounded-xl border p-3 text-center ${
+              <div className={`rounded-xl border p-2.5 sm:p-3 text-center ${
                 Number(viewing.balance_this_month) > 0 ? 'border-amber-200 bg-amber-50/60' : 'border-slate-200 bg-slate-50/60'
               }`}>
-                <div className={`text-[10px] uppercase tracking-wider font-bold ${
+                <div className={`text-[9px] sm:text-[10px] uppercase tracking-wider font-bold ${
                   Number(viewing.balance_this_month) > 0 ? 'text-amber-700' : 'text-slate-500'
                 }`}>
-                  Outstanding Now
+                  Outstanding
                 </div>
-                <div className={`text-[14px] font-bold mt-1 ${
+                <div className={`text-[12px] sm:text-[14px] font-bold mt-1 tabular-nums ${
                   Number(viewing.balance_this_month) > 0 ? 'text-amber-700' : 'text-slate-500'
                 }`}>
-                  {Number(viewing.balance_this_month) > 0 ? money(viewing.balance_this_month) : '✓ Settled'}
+                  {Number(viewing.balance_this_month) > 0 ? money(viewing.balance_this_month) : '✓'}
                 </div>
               </div>
             </div>
 
-            {/* Payment Summary Card */}
+            {/* Payment Summary card */}
             <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-sky-50/70 overflow-hidden">
-              <div className="flex items-center gap-2 px-4 py-2.5 border-b border-emerald-100">
+              <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 border-b border-emerald-100">
                 <div className="grid h-6 w-6 place-items-center rounded-lg bg-emerald-100 text-emerald-700">
                   <Wallet className="h-3.5 w-3.5" />
                 </div>
@@ -1647,74 +1881,71 @@ export default function HostelsPage() {
                 </div>
                 <div className="flex-1 h-px bg-gradient-to-r from-emerald-200 to-sky-200" />
                 <div className="text-[10px] font-semibold text-emerald-700">
-                  {viewing.payments.length} transaction{viewing.payments.length === 1 ? '' : 's'}
+                  {viewing.payments.length}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 sm:p-4">
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Lifetime Paid</div>
-                  <div className="text-[15px] font-bold text-emerald-700 mt-0.5">
+                  <div className="text-[13px] sm:text-[15px] font-bold text-emerald-700 mt-0.5 tabular-nums">
                     {money(viewing.total_paid)}
                   </div>
-                  <div className="text-[10px] text-slate-500">Across all months</div>
+                  <div className="text-[9px] sm:text-[10px] text-slate-500">All months</div>
                 </div>
 
                 <div>
-                  <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Prepaid / Advance</div>
-                  <div className={`text-[15px] font-bold mt-0.5 ${
+                  <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Prepaid</div>
+                  <div className={`text-[13px] sm:text-[15px] font-bold mt-0.5 tabular-nums ${
                     viewing.prepaid_total > 0 ? 'text-sky-700' : 'text-slate-400'
                   }`}>
                     {viewing.prepaid_total > 0 ? money(viewing.prepaid_total) : '—'}
                   </div>
-                  <div className="text-[10px] text-slate-500">
+                  <div className="text-[9px] sm:text-[10px] text-slate-500">
                     {viewing.prepaid_months_count > 0
-                      ? `Covers ${viewing.prepaid_months_count} future month${viewing.prepaid_months_count === 1 ? '' : 's'}`
-                      : 'No future months paid'}
+                      ? `${viewing.prepaid_months_count} month${viewing.prepaid_months_count === 1 ? '' : 's'} ahead`
+                      : 'None'}
                   </div>
                 </div>
 
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Months Paid</div>
-                  <div className="text-[15px] font-bold text-slate-800 mt-0.5">
+                  <div className="text-[13px] sm:text-[15px] font-bold text-slate-800 mt-0.5 tabular-nums">
                     {viewing.paid_months_count}
                   </div>
-                  <div className="text-[10px] text-slate-500">
-                    {viewing.monthly_breakdown.length} month{viewing.monthly_breakdown.length === 1 ? '' : 's'} in ledger
+                  <div className="text-[9px] sm:text-[10px] text-slate-500">
+                    {viewing.monthly_breakdown.length} in ledger
                   </div>
                 </div>
 
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Ledger Balance</div>
-                  <div className={`text-[15px] font-bold mt-0.5 ${
+                  <div className={`text-[13px] sm:text-[15px] font-bold mt-0.5 tabular-nums ${
                     viewing.monthly_breakdown.reduce((s, m) => s + Number(m.balance), 0) > 0
                       ? 'text-amber-700' : 'text-emerald-700'
                   }`}>
                     {money(viewing.monthly_breakdown.reduce((s, m) => s + Number(m.balance), 0))}
                   </div>
-                  <div className="text-[10px] text-slate-500">Unpaid across ledger</div>
+                  <div className="text-[9px] sm:text-[10px] text-slate-500">Unpaid</div>
                 </div>
               </div>
             </div>
 
             {/* Monthly Breakdown */}
             <div className="rounded-xl border border-slate-200 overflow-hidden">
-              <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-sky-50 via-white to-emerald-50 border-b border-slate-100">
+              <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-sky-50 via-white to-emerald-50 border-b border-slate-100">
                 <div className="h-1.5 w-1.5 rounded-full bg-sky-500" />
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-700">Monthly Breakdown</div>
                 <div className="flex-1 h-px bg-gradient-to-r from-sky-200 to-emerald-200" />
-                <div className="text-[10px] font-semibold text-slate-500">
-                  Charged in advance up to prepaid months
-                </div>
               </div>
               <div className="max-h-72 overflow-y-auto">
-                <table className="w-full text-[12px]">
+                <table className="w-full text-[11px] sm:text-[12px]">
                   <thead className="sticky top-0 z-10">
                     <tr className="bg-slate-50/95 backdrop-blur">
-                      <th className="text-left px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Month</th>
-                      <th className="text-right px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Charge</th>
-                      <th className="text-right px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Paid</th>
-                      <th className="text-right px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Balance</th>
+                      <th className="text-left px-3 sm:px-4 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500">Month</th>
+                      <th className="text-right px-3 sm:px-4 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500">Charge</th>
+                      <th className="text-right px-3 sm:px-4 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500">Paid</th>
+                      <th className="text-right px-3 sm:px-4 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500">Bal</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1723,21 +1954,23 @@ export default function HostelsPage() {
                         key={m.month}
                         className={`border-t border-slate-100 ${m.is_future ? 'bg-sky-50/40' : ''}`}
                       >
-                        <td className="px-4 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
-                          {monthLabel(m.month)}
-                          {m.is_future && (
-                            <span className="ml-2 inline-flex items-center rounded-full bg-sky-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-700 ring-1 ring-sky-200">
-                              Prepaid
-                            </span>
-                          )}
+                        <td className="px-3 sm:px-4 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{monthLabel(m.month)}</span>
+                            {m.is_future && (
+                              <span className="inline-flex items-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-sky-700 ring-1 ring-sky-200">
+                                Prepaid
+                              </span>
+                            )}
+                          </div>
                         </td>
-                        <td className="px-4 py-2.5 text-right text-slate-700">{money(m.charge)}</td>
-                        <td className={`px-4 py-2.5 text-right font-semibold ${
+                        <td className="px-3 sm:px-4 py-2.5 text-right text-slate-700 tabular-nums">{money(m.charge)}</td>
+                        <td className={`px-3 sm:px-4 py-2.5 text-right font-semibold tabular-nums ${
                           m.is_future ? 'text-sky-700' : 'text-emerald-700'
                         }`}>
                           {money(m.paid)}
                         </td>
-                        <td className={`px-4 py-2.5 text-right font-semibold ${
+                        <td className={`px-3 sm:px-4 py-2.5 text-right font-semibold tabular-nums ${
                           Number(m.balance) > 0 ? 'text-amber-700' : 'text-slate-400'
                         }`}>
                           {Number(m.balance) > 0 ? money(m.balance) : '✓'}
@@ -1751,27 +1984,26 @@ export default function HostelsPage() {
 
             {/* Payment History */}
             <div className="rounded-xl border border-slate-200 overflow-hidden">
-              <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-50 via-white to-white border-b border-slate-100">
+              <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 bg-gradient-to-r from-emerald-50 via-white to-white border-b border-slate-100">
                 <div className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Payment History</div>
                 <div className="flex-1 h-px bg-gradient-to-r from-emerald-200 to-sky-100" />
                 <div className="text-[10px] font-bold text-emerald-700">
-                  {viewing.payments.length} payment{viewing.payments.length === 1 ? '' : 's'}
+                  {viewing.payments.length}
                 </div>
               </div>
               {viewing.payments.length === 0 ? (
                 <div className="py-8 text-center text-slate-400 text-[12px]">No payments recorded yet.</div>
               ) : (
                 <div className="max-h-72 overflow-y-auto">
-                  <table className="w-full text-[12px]">
+                  <table className="w-full text-[11px] sm:text-[12px]">
                     <thead className="sticky top-0 z-10">
                       <tr className="bg-slate-50/95 backdrop-blur">
-                        <th className="text-left px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Paid On</th>
-                        <th className="text-left px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">For Month</th>
-                        <th className="text-left px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Method</th>
-                        <th className="text-left px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 hidden sm:table-cell">Ref</th>
-                        <th className="text-right px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Amount</th>
-                        <th className="w-12"></th>
+                        <th className="text-left px-3 sm:px-4 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500">Paid</th>
+                        <th className="text-left px-3 sm:px-4 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500">For</th>
+                        <th className="text-left px-3 sm:px-4 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 hidden sm:table-cell">Method</th>
+                        <th className="text-right px-3 sm:px-4 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500">Amount</th>
+                        <th className="w-10"></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1782,21 +2014,30 @@ export default function HostelsPage() {
                             key={p.id}
                             className={`border-t border-slate-100 ${futurePay ? 'bg-sky-50/30' : ''}`}
                           >
-                            <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">{fmtDate(p.payment_date)}</td>
-                            <td className="px-4 py-2.5 whitespace-nowrap">
-                              <span className={futurePay ? 'text-sky-700 font-semibold' : 'text-slate-600'}>
-                                {monthLabel(p.period_month)}
-                              </span>
-                              {futurePay && (
-                                <span className="ml-2 inline-flex items-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-700">
-                                  Future
+                            <td className="px-3 sm:px-4 py-2.5 text-slate-700 whitespace-nowrap">{fmtDate(p.payment_date)}</td>
+                            <td className="px-3 sm:px-4 py-2.5 whitespace-nowrap">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className={futurePay ? 'text-sky-700 font-semibold' : 'text-slate-600'}>
+                                  {monthLabel(p.period_month)}
                                 </span>
-                              )}
+                                {futurePay && (
+                                  <span className="inline-flex items-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-sky-700">
+                                    Future
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[9px] text-slate-500 sm:hidden mt-0.5">
+                                {PAYMENT_LABELS[p.payment_method]}
+                                {p.reference && ` · ${p.reference}`}
+                              </div>
                             </td>
-                            <td className="px-4 py-2.5 text-slate-600">{PAYMENT_LABELS[p.payment_method]}</td>
-                            <td className="px-4 py-2.5 text-slate-500 hidden sm:table-cell font-mono text-[11px]">{p.reference || '—'}</td>
-                            <td className="px-4 py-2.5 text-right font-bold text-emerald-700 whitespace-nowrap">{money(p.amount)}</td>
-                            <td className="px-2 py-2.5 text-right">
+                            <td className="px-3 sm:px-4 py-2.5 text-slate-600 hidden sm:table-cell">
+                              {PAYMENT_LABELS[p.payment_method]}
+                            </td>
+                            <td className="px-3 sm:px-4 py-2.5 text-right font-bold text-emerald-700 whitespace-nowrap tabular-nums">
+                              {money(p.amount)}
+                            </td>
+                            <td className="px-1 sm:px-2 py-2.5 text-right">
                               <button onClick={() => requestDeletePayment(p)}
                                 className="rounded-lg p-1.5 text-red-500 hover:bg-red-50 transition">
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -1811,9 +2052,9 @@ export default function HostelsPage() {
               )}
             </div>
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setViewing(null)} className="btn-outline">Close</button>
-              <button onClick={() => { openPayment(viewing as any); setViewing(null); }} className="btn-primary">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setViewing(null)} className="btn-outline w-full sm:w-auto">Close</button>
+              <button onClick={() => { openPayment(viewing as any); setViewing(null); }} className="btn-primary w-full sm:w-auto">
                 <DollarSign className="h-4 w-4" /> Record Payment
               </button>
             </div>
@@ -1837,15 +2078,15 @@ export default function HostelsPage() {
               </div>
               <p className="text-sm text-slate-600 pt-1">{confirm.message}</p>
             </div>
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline">Cancel</button>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-100">
+              <button onClick={() => setConfirm(null)} disabled={confirmBusy} className="btn-outline w-full sm:w-auto">Cancel</button>
               <button onClick={runConfirm} disabled={confirmBusy}
-                className={
+                className={`w-full sm:w-auto ${
                   confirm.variant === 'danger' ? 'btn-danger'
                   : confirm.variant === 'success' ? 'btn-success'
                   : confirm.variant === 'warning' ? 'btn-warning'
                   : 'btn-primary'
-                }>
+                }`}>
                 {confirmBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : confirm.confirmLabel}
               </button>
             </div>
@@ -1874,47 +2115,29 @@ const TONES: Record<string, any> = {
   amber:   { bg: 'bg-amber-50',   text: 'text-amber-600',   ring: 'ring-amber-100',   gradient: 'from-amber-500 to-amber-400' },
 };
 
-function StatCard({ label, value, icon: Icon, tone = 'sky', sub }: {
+function StatCard({
+  label, value, icon: Icon, tone = 'sky', sub, compact = false,
+}: {
   label: string; value: string | number; icon: React.ElementType;
-  tone?: keyof typeof TONES; sub?: string;
+  tone?: keyof typeof TONES; sub?: string; compact?: boolean;
 }) {
   const t = TONES[tone];
   return (
-    <div className="card card-hover relative overflow-hidden !p-4">
+    <div className={`card card-hover relative overflow-hidden ${compact ? '!p-3 sm:!p-4' : '!p-4'}`}>
       <div className={`absolute -right-4 -top-4 h-20 w-20 rounded-full bg-gradient-to-br ${t.gradient} opacity-[0.08]`} />
-      <div className="flex items-start justify-between relative">
-        <div>
-          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">{label}</div>
-          <div className="mt-1 text-2xl font-bold text-slate-900">{value}</div>
-          {sub && <div className="text-[11px] text-slate-500 mt-0.5">{sub}</div>}
+      <div className="flex items-start justify-between relative gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">{label}</div>
+          <div className={`mt-1 ${compact ? 'text-base sm:text-2xl' : 'text-2xl'} font-bold text-slate-900 tabular-nums break-words leading-tight`}>
+            {value}
+          </div>
+          {sub && <div className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 truncate">{sub}</div>}
         </div>
-        <div className={`grid h-10 w-10 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
-          <Icon className="h-5 w-5" />
+        <div className={`grid ${compact ? 'h-8 w-8 sm:h-10 sm:w-10' : 'h-10 w-10'} shrink-0 place-items-center rounded-xl ${t.bg} ${t.text} ring-1 ${t.ring}`}>
+          <Icon className={compact ? 'h-4 w-4 sm:h-5 sm:w-5' : 'h-5 w-5'} />
         </div>
       </div>
     </div>
-  );
-}
-
-function TabButton({ active, onClick, icon: Icon, label, count, tone = 'sky' }: {
-  active: boolean; onClick: () => void; icon: React.ElementType;
-  label: string; count: number; tone?: 'sky' | 'emerald';
-}) {
-  const activeCls = tone === 'emerald'
-    ? 'text-emerald-700 border-b-2 border-emerald-500 -mb-px'
-    : 'text-sky-700 border-b-2 border-sky-500 -mb-px';
-  const countCls = tone === 'emerald'
-    ? active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
-    : active ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-600';
-  return (
-    <button onClick={onClick}
-      className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold transition ${
-        active ? activeCls : 'text-slate-500 hover:text-slate-700'
-      }`}>
-      <Icon className="h-4 w-4" />
-      {label}
-      <span className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${countCls}`}>{count}</span>
-    </button>
   );
 }
 
@@ -1941,7 +2164,7 @@ function HostelCard({
         : 'bg-slate-200'
       }`} />
 
-      <div className="flex items-start justify-between mb-4 pt-1">
+      <div className="flex items-start justify-between mb-4 pt-1 gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${
             archived ? 'bg-slate-100 text-slate-400' : 'bg-gradient-to-br from-sky-500 to-emerald-500 text-white shadow-md shadow-sky-500/20'
@@ -1949,7 +2172,7 @@ function HostelCard({
             <Building2 className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <div className="text-[14px] font-bold text-slate-900 truncate">{hostel.name}</div>
               {archived && (
                 <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-500 ring-1 ring-slate-200">
@@ -1969,7 +2192,7 @@ function HostelCard({
             : occupancyPct > 0 ? 'bg-emerald-50 text-emerald-700 ring-emerald-100'
             : 'bg-slate-100 text-slate-600 ring-slate-200'
           }`}>
-            {hostel.occupied_beds}/{hostel.total_beds} beds
+            {hostel.occupied_beds}/{hostel.total_beds}
           </span>
 
           <KebabMenu>
@@ -2017,7 +2240,7 @@ function HostelCard({
               </div>
             </div>
             <div className="text-right shrink-0">
-              <div className="text-[12px] font-bold text-emerald-700">{money(r.amount_per_bed_per_month)}</div>
+              <div className="text-[12px] font-bold text-emerald-700 tabular-nums">{money(r.amount_per_bed_per_month)}</div>
               <div className="text-[10px] text-slate-500">/ bed / mo</div>
             </div>
           </div>
@@ -2090,7 +2313,7 @@ function KebabMenu({ children, estimatedHeight = 220 }: {
   return (
     <>
       <button ref={btnRef} onClick={toggle}
-        className={`grid place-items-center h-8 w-8 rounded-lg transition ${
+        className={`grid place-items-center h-8 w-8 rounded-lg transition shrink-0 ${
           open ? 'bg-sky-100 text-sky-700' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
         }`} aria-label="Actions">
         <MoreVertical className="h-4 w-4" />
