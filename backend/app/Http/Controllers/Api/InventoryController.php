@@ -140,25 +140,27 @@ class InventoryController extends Controller
         });
     }
 
-    public function destroy(Request $request, InventoryItem $inventoryItem)
+    public function destroy(InventoryItem $item)
     {
-        return DB::transaction(function () use ($inventoryItem, $request) {
-            InventoryActivityLog::create([
-                'inventory_item_id' => null, // will be nulled by FK on delete
-                'item_name'         => $inventoryItem->name,
-                'outlet_id'         => $inventoryItem->outlet_id,
-                'user_id'           => $request->user()->id,
-                'action'            => 'deleted',
-                'old_quantity'      => (float) $inventoryItem->quantity,
-                'new_quantity'      => 0,
-            ]);
+        // 1. Snapshot what you need BEFORE deleting
+        $snapshot = [
+            'inventory_item_id' => $item->id,
+            'item_name'         => $item->name,
+            'outlet_id'         => $item->outlet_id,
+            'user_id'           => auth()->id(),
+            'action'            => 'deleted',
+            'old_quantity'      => $item->quantity,
+            'new_quantity'      => 0,
+        ];
 
-            $inventoryItem->delete();
+        // 2. Delete
+        $item->delete();
 
-            return response()->json(['message' => 'Inventory item deleted']);
-        });
+        // 3. Log using the snapshot
+        InventoryActivityLog::create($snapshot);
+
+        return response()->json(['message' => 'Item deleted']);
     }
-
     /* ══════════════════════════════════════════════════════════════
        ACTIVITY LOG — for the Reports page
        Optional filters: ?from= & ?to= & ?action= & ?outlet_id= & ?user_id=

@@ -20,6 +20,7 @@ return [
     'allowed_origins' => [
         // Next.js frontend on GitHub Codespaces
         'https://upgraded-halibut-97q9gq9rr9rjc7gpg-3000.app.github.dev',
+        'https://upgraded-halibut-97q9gq9rr9rjc7gpg-3001.app.github.dev',
 
         // Local frontend development
         'http://localhost:3000',

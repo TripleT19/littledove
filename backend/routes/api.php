@@ -19,6 +19,10 @@ use App\Http\Controllers\Api\SubscriptionController;
 use App\Http\Controllers\Api\SubscriptionPriceController;
 use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\WebsiteContentController;
+use App\Http\Controllers\Api\PublicHostelController;
+use App\Http\Controllers\Api\PublicInquiryController;
+use App\Http\Controllers\Api\PublicOutletController;
 
 /* ══════════════════════════════════════════════════════════════════════
    PUBLIC — AUTHENTICATION
@@ -32,6 +36,30 @@ Route::prefix('auth')->group(function () {
     Route::post('/activate',          [AuthController::class, 'activate']);
 });
 
+/* ══════════════════════════════════════════════════════════════════
+   PUBLIC — no authentication, rate-limited
+   ══════════════════════════════════════════════════════════════════ */
+    Route::prefix('public')
+        ->middleware('throttle:60,1')
+        ->group(function () {
+            // Hostels
+            Route::get('/hostels',            [PublicHostelController::class, 'index']);
+            Route::get('/hostels/{slug}',     [PublicHostelController::class, 'show']);
+
+            Route::get ('/outlets',                 [PublicOutletController::class, 'index']);
+            Route::get ('/outlets/{slug}',          [PublicOutletController::class, 'show']);
+            Route::get ('/outlets/{slug}/menu',     [PublicOutletController::class, 'menu']);
+
+            Route::post('/hostel-bookings',          [PublicInquiryController::class, 'bookHostel']);
+            Route::post('/hostel-bookings/lookup',   [PublicInquiryController::class, 'lookupBooking']);
+            Route::get ('/hostel-bookings/t/{token}',[PublicInquiryController::class, 'showBookingByToken']);
+            Route::post('/hostel-bookings/resend',   [PublicInquiryController::class, 'resendBookingEmail']);
+
+            // Inquiries / bookings
+            Route::post('/inquiries',         [PublicInquiryController::class, 'store']);
+            Route::post('/hostel-bookings',   [PublicInquiryController::class, 'bookHostel']);
+            Route::post('/meal-plan-inquiry', [PublicInquiryController::class, 'mealPlan']);
+        });
 /* ══════════════════════════════════════════════════════════════════════
    PROTECTED — requires a valid Sanctum token
    ══════════════════════════════════════════════════════════════════════ */
@@ -76,24 +104,30 @@ Route::middleware('auth:sanctum')->group(function () {
     /* ═══════════════════════════════════════════════════════════════
        DAILY SHEETS
        ═══════════════════════════════════════════════════════════════ */
-    Route::prefix('daily-sheets')->group(function () {
-        Route::post('/opening', [DailySheetController::class, 'opening']);
+Route::prefix('daily-sheets')->group(function () {
 
-        Route::get ('/', [DailySheetController::class, 'index']);
-        Route::post('/', [DailySheetController::class, 'store']);
+    /* Static — MUST come before wildcards */
+    Route::get ('/opening', [DailySheetController::class, 'opening']);
+    Route::post('/opening', [DailySheetController::class, 'opening']);
 
-        Route::get   ('/{dailySheet}', [DailySheetController::class, 'show']);
-        Route::patch ('/{dailySheet}', [DailySheetController::class, 'update']);
-        Route::delete('/{dailySheet}', [DailySheetController::class, 'destroy']);
+    /* Collection */
+    Route::get ('/', [DailySheetController::class, 'index']);
+    Route::post('/', [DailySheetController::class, 'store']);
 
-        Route::post('/{dailySheet}/close',    [DailySheetController::class, 'close']);
-        Route::post('/{dailySheet}/reopen',   [DailySheetController::class, 'reopen']);
-        Route::post('/{dailySheet}/check',    [DailySheetController::class, 'check']);
-        Route::post('/{dailySheet}/approve',  [DailySheetController::class, 'approve']);
-        Route::post('/{dailySheet}/reject',   [DailySheetController::class, 'reject']);
-        Route::post('/{dailySheet}/escalate', [DailySheetController::class, 'escalate']);
-        Route::post('/{dailySheet}/override', [DailySheetController::class, 'override']);
-    });
+    /* Single resource */
+    Route::get   ('/{dailySheet}', [DailySheetController::class, 'show'])   ->whereNumber('dailySheet');
+    Route::patch ('/{dailySheet}', [DailySheetController::class, 'update']) ->whereNumber('dailySheet');
+    Route::delete('/{dailySheet}', [DailySheetController::class, 'destroy'])->whereNumber('dailySheet');
+
+    /* Actions */
+    Route::post('/{dailySheet}/close',    [DailySheetController::class, 'close'])   ->whereNumber('dailySheet');
+    Route::post('/{dailySheet}/reopen',   [DailySheetController::class, 'reopen'])  ->whereNumber('dailySheet');
+    Route::post('/{dailySheet}/check',    [DailySheetController::class, 'check'])   ->whereNumber('dailySheet');
+    Route::post('/{dailySheet}/approve',  [DailySheetController::class, 'approve']) ->whereNumber('dailySheet');
+    Route::post('/{dailySheet}/reject',   [DailySheetController::class, 'reject'])  ->whereNumber('dailySheet');
+    Route::post('/{dailySheet}/escalate', [DailySheetController::class, 'escalate'])->whereNumber('dailySheet');
+    Route::post('/{dailySheet}/override', [DailySheetController::class, 'override'])->whereNumber('dailySheet');
+});
 
     /* ═══════════════════════════════════════════════════════════════
        ORDERS
@@ -225,22 +259,22 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get ('/', [InventoryController::class, 'index']);
         Route::post('/', [InventoryController::class, 'store']);
 
-        Route::get   ('/{item}', [InventoryController::class, 'show']);
-        Route::patch ('/{item}', [InventoryController::class, 'update']);
-        Route::delete('/{item}', [InventoryController::class, 'destroy']);
+        Route::get   ('/{inventoryItem}', [InventoryController::class, 'show']);
+        Route::patch ('/{inventoryItem}', [InventoryController::class, 'update']);
+        Route::delete('/{inventoryItem}', [InventoryController::class, 'destroy']);
 
-        Route::post('/{item}/adjust', [InventoryController::class, 'adjust']);
+        Route::post('/{inventoryItem}/adjust', [InventoryController::class, 'adjust']);
     });
 
     /* ═══════════════════════════════════════════════════════════════
        MENU
        ═══════════════════════════════════════════════════════════════ */
-    Route::prefix('menu')->group(function () {
-        Route::get   ('/',       [MenuItemController::class, 'index']);
-        Route::post  ('/',       [MenuItemController::class, 'store']);
-        Route::patch ('/{item}', [MenuItemController::class, 'update']);
-        Route::delete('/{item}', [MenuItemController::class, 'destroy']);
-    });
+Route::prefix('menu-items')->group(function () {
+    Route::get   ('/',       [MenuItemController::class, 'index']);
+    Route::post  ('/',       [MenuItemController::class, 'store']);
+    Route::patch ('/{item}', [MenuItemController::class, 'update']);
+    Route::delete('/{item}', [MenuItemController::class, 'destroy']);
+});
 
     /* ═══════════════════════════════════════════════════════════════
        PROJECT LEDGER
@@ -293,7 +327,43 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get ('/history',  [ReportController::class, 'history']);
     });
 
-    /* ═══════════════════════════════════════════════════════════════
+    Route::prefix('website-content')->group(function () {
+        /* Hostels */
+        Route::get   ('/hostels',                            [WebsiteContentController::class, 'hostels']);
+        Route::patch ('/hostels/{hostel}',                   [WebsiteContentController::class, 'updateHostel']);
+        Route::post  ('/hostels/{hostel}/images',            [WebsiteContentController::class, 'uploadHostelImage']);
+        Route::patch ('/hostels/{hostel}/images/{image}',    [WebsiteContentController::class, 'updateHostelImage']);
+        Route::delete('/hostels/{hostel}/images/{image}',    [WebsiteContentController::class, 'deleteHostelImage']);
+        Route::post  ('/hostels/{hostel}/images/reorder',    [WebsiteContentController::class, 'reorderHostelImages']);
+
+        /* Outlets */
+        Route::get   ('/outlets',                            [WebsiteContentController::class, 'outlets']);
+        Route::patch ('/outlets/{outlet}',                   [WebsiteContentController::class, 'updateOutlet']);
+        Route::post  ('/outlets/{outlet}/image',             [WebsiteContentController::class, 'uploadOutletImage']);
+        Route::post  ('/outlets/{outlet}/gallery/delete',    [WebsiteContentController::class, 'deleteOutletGalleryImage']);
+
+        /* Menu */
+        Route::get   ('/outlets/{outlet}/menu',              [WebsiteContentController::class, 'menu']);
+        Route::post  ('/outlets/{outlet}/categories',        [WebsiteContentController::class, 'storeCategory']);
+        Route::patch ('/categories/{category}',              [WebsiteContentController::class, 'updateCategory']);
+        Route::delete('/categories/{category}',              [WebsiteContentController::class, 'destroyCategory']);
+
+        Route::post  ('/outlets/{outlet}/menu-items',        [WebsiteContentController::class, 'storeMenuItem']);
+        Route::patch ('/menu-items/{item}',                  [WebsiteContentController::class, 'updateMenuItem']);
+        Route::delete('/menu-items/{item}',                  [WebsiteContentController::class, 'destroyMenuItem']);
+        Route::post  ('/menu-items/{item}/image',            [WebsiteContentController::class, 'uploadMenuItemImage']);
+
+        /* Testimonials */
+        Route::get   ('/testimonials',                       [WebsiteContentController::class, 'testimonials']);
+        Route::post  ('/testimonials',                       [WebsiteContentController::class, 'storeTestimonial']);
+        Route::patch ('/testimonials/{testimonial}',         [WebsiteContentController::class, 'updateTestimonial']);
+        Route::delete('/testimonials/{testimonial}',         [WebsiteContentController::class, 'destroyTestimonial']);
+
+        /* Settings */
+        Route::get   ('/settings',                           [WebsiteContentController::class, 'settings']);
+        Route::post  ('/settings',                           [WebsiteContentController::class, 'updateSettings']);
+    });
+        /* ═══════════════════════════════════════════════════════════════
        CAR HIRE
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('car-hire')->group(function () {

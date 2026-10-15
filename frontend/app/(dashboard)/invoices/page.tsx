@@ -298,7 +298,8 @@ export default function InvoicesPage() {
       toast.success(`Invoice #${data.invoice_number} created`);
       closeCreateModal();
       await load();
-      window.open(`/invoices/${data.id}`, '_blank');
+      // ✅ CHANGED — query-param route
+      window.open(`/invoices/view?id=${data.id}`, '_blank');
     } catch (e) {
       toast.error(getErr(e, 'Failed to create invoice'));
     } finally {
@@ -412,7 +413,8 @@ export default function InvoicesPage() {
   /* Build the actions menu content once, reused by table + mobile card */
   const renderActions = (inv: Invoice) => (close: () => void) => (
     <>
-      <Link href={`/invoices/${inv.id}`} target="_blank" onClick={close}
+      {/* ✅ CHANGED — query-param route */}
+      <Link href={`/invoices/view?id=${inv.id}`} target="_blank" onClick={close}
         className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
         <Printer className="h-4 w-4 shrink-0" />
         <span className="flex-1 text-left">Open & Print</span>
@@ -608,8 +610,9 @@ export default function InvoicesPage() {
           return (
             <div key={inv.id} className="card !p-0 overflow-hidden">
               {/* Header — click to open/print */}
+              {/* ✅ CHANGED — query-param route */}
               <Link
-                href={`/invoices/${inv.id}`}
+                href={`/invoices/view?id=${inv.id}`}
                 target="_blank"
                 className="block p-3.5 active:bg-slate-50 transition"
               >
@@ -671,8 +674,9 @@ export default function InvoicesPage() {
 
               {/* Actions row */}
               <div className="flex items-center gap-2 px-3 py-2.5 bg-slate-50/60 border-t border-slate-100">
+                {/* ✅ CHANGED — query-param route */}
                 <Link
-                  href={`/invoices/${inv.id}`}
+                  href={`/invoices/view?id=${inv.id}`}
                   target="_blank"
                   className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition"
                 >

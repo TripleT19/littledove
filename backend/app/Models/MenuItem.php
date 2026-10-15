@@ -11,13 +11,20 @@ class MenuItem extends Model
         'inventory_item_id',
         'price',
         'is_available',
+        'menu_category_id', 
+        'description', 
+        'image', 
+        'is_featured', 
+        'sort_order',
     ];
 
     protected $casts = [
         'price'        => 'decimal:2',
         'is_available' => 'boolean',
+        'is_featured' => 'boolean',
+        'sort_order'  => 'integer',
     ];
-
+    public function category() { return $this->belongsTo(MenuCategory::class, 'menu_category_id'); }
     public function outlet()        { return $this->belongsTo(Outlet::class); }
     public function inventoryItem() { return $this->belongsTo(InventoryItem::class); }
 

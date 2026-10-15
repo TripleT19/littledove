@@ -11,7 +11,7 @@ import {
   LayoutDashboard, ClipboardList, ShoppingBag, UtensilsCrossed,
   Home, Car, BookOpen, Package, Users, BarChart3, LogOut,
   Menu as MenuIcon, UserCircle, X, ChevronsLeft, ChevronsRight,
-  ShieldCheck, Crown, UserCog, Receipt, Wallet, Bell,
+  ShieldCheck, Crown, UserCog, Receipt, Wallet, Bell, Globe,
 } from 'lucide-react';
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -25,38 +25,39 @@ type NavItem = {
 };
 
 const ALL: NavItem[] = [
-  { href: '/dashboard',     label: 'Dashboard',      icon: LayoutDashboard },
-  { href: '/daily-sheets',  label: 'Daily Sheets',   icon: ClipboardList },
-  { href: '/orders',        label: 'Orders',         icon: ShoppingBag },
-  { href: '/subscriptions', label: 'Meal Plans',     icon: UtensilsCrossed },
-  { href: '/invoices',      label: 'Invoices',       icon: Receipt },
-  { href: '/hostels',       label: 'Hostels',        icon: Home },
-  { href: '/car-hire',      label: 'Car Hire',       icon: Car },
-  { href: '/menu',          label: 'Menu',           icon: BookOpen },
-  { href: '/inventory',     label: 'Inventory',      icon: Package },
-  { href: '/expenses',      label: 'Expenses',       icon: Wallet },
-  { href: '/ledger',        label: 'Project Ledger', icon: BookOpen },
-  { href: '/reports',       label: 'Reports',        icon: BarChart3 },
-  { href: '/users',         label: 'Users',          icon: Users, badge: 'admin' },
-  { href: '/notifications', label: 'Notifications',  icon: Bell },
-  { href: '/profile',       label: 'My Profile',     icon: UserCircle },
+  { href: '/dashboard',       label: 'Dashboard',        icon: LayoutDashboard },
+  { href: '/daily-sheets',    label: 'Daily Sheets',     icon: ClipboardList },
+  { href: '/orders',          label: 'Orders',           icon: ShoppingBag },
+  { href: '/subscriptions',   label: 'Meal Plans',       icon: UtensilsCrossed },
+  { href: '/invoices',        label: 'Invoices',         icon: Receipt },
+  { href: '/hostels',         label: 'Hostels',          icon: Home },
+  { href: '/car-hire',        label: 'Car Hire',         icon: Car },
+  { href: '/menu',            label: 'Menu',             icon: BookOpen },
+  { href: '/inventory',       label: 'Inventory',        icon: Package },
+  { href: '/expenses',        label: 'Expenses',         icon: Wallet },
+  { href: '/ledger',          label: 'Project Ledger',   icon: BookOpen },
+  { href: '/reports',         label: 'Reports',          icon: BarChart3 },
+  { href: '/website-content', label: 'Website Content',  icon: Globe },
+  { href: '/users',           label: 'Users',            icon: Users, badge: 'admin' },
+  { href: '/notifications',   label: 'Notifications',    icon: Bell },
+  { href: '/profile',         label: 'My Profile',       icon: UserCircle },
 ];
 
 const NAV: Record<Role, string[]> = {
   admin: [
     '/dashboard', '/daily-sheets', '/orders', '/subscriptions', '/invoices',
     '/hostels', '/car-hire', '/menu', '/inventory', '/expenses', '/ledger',
-    '/reports', '/users', '/notifications', '/profile',
+    '/reports', '/website-content', '/users', '/notifications', '/profile',
   ],
   coo: [
     '/dashboard', '/daily-sheets', '/orders', '/subscriptions', '/invoices',
     '/hostels', '/car-hire', '/menu', '/inventory', '/expenses', '/ledger',
-    '/reports', '/notifications', '/profile',
+    '/reports', '/website-content', '/notifications', '/profile',
   ],
   manager: [
     '/dashboard', '/daily-sheets', '/orders', '/subscriptions', '/invoices',
     '/hostels', '/car-hire', '/menu', '/inventory', '/expenses', '/ledger',
-    '/reports', '/notifications', '/profile',
+    '/reports', '/website-content', '/notifications', '/profile',
   ],
   chef: [
     '/dashboard', '/daily-sheets', '/orders', '/inventory',
@@ -78,21 +79,22 @@ const NAV: Record<Role, string[]> = {
    ══════════════════════════════════════════════════════════════════════ */
 function pageTitle(pathname: string): string {
   const map: Record<string, string> = {
-    '/dashboard':     'Dashboard',
-    '/daily-sheets':  'Daily Sheets',
-    '/orders':        'Orders',
-    '/subscriptions': 'Meal Plans',
-    '/invoices':      'Invoices',
-    '/hostels':       'Hostels',
-    '/car-hire':      'Car Hire',
-    '/menu':          'Menu Pricing',
-    '/inventory':     'Inventory',
-    '/expenses':      'Expenses',
-    '/ledger':        'Project Ledger',
-    '/reports':       'Reports',
-    '/users':         'Manage Users',
-    '/notifications': 'Notifications',
-    '/profile':       'My Profile',
+    '/dashboard':       'Dashboard',
+    '/daily-sheets':    'Daily Sheets',
+    '/orders':          'Orders',
+    '/subscriptions':   'Meal Plans',
+    '/invoices':        'Invoices',
+    '/hostels':         'Hostels',
+    '/car-hire':        'Car Hire',
+    '/menu':            'Menu Pricing',
+    '/inventory':       'Inventory',
+    '/expenses':        'Expenses',
+    '/ledger':          'Project Ledger',
+    '/reports':         'Reports',
+    '/website-content': 'Website Content',
+    '/users':           'Manage Users',
+    '/notifications':   'Notifications',
+    '/profile':         'My Profile',
   };
   const key = Object.keys(map).find(
     (k) => pathname === k || pathname.startsWith(k + '/')

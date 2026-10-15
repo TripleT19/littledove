@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { api } from '@/lib/api';
 import { fmtDate } from '@/lib/dates';
@@ -37,15 +37,19 @@ const PAYMENT_LABELS: Record<string, string> = {
    CLIENT COMPONENT
    ══════════════════════════════════════════════════════════════════════ */
 export default function InvoiceView() {
-  const params = useParams();
   const router = useRouter();
-  const id = params?.id as string;
+  const searchParams = useSearchParams();
+  const id = searchParams.get('id');
 
   const [invoice, setInvoice] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!id) return;
+    if (!id) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     api.get(`/invoices/${id}`)
       .then((r) => setInvoice(r.data))
       .catch(() => toast.error('Failed to load invoice'))
@@ -114,19 +118,15 @@ export default function InvoiceView() {
             print-color-adjust: exact;
           }
 
-          /* Hide interactive chrome */
           .no-print { display: none !important; }
 
-          /* Force the desktop table to render in print */
           .items-desktop {
             display: block !important;
             page-break-inside: auto;
           }
 
-          /* Hide the mobile card list in print */
           .items-mobile { display: none !important; }
 
-          /* Keep table rows tidy across page breaks */
           .items-desktop table {
             width: 100% !important;
             border-collapse: collapse !important;
@@ -135,7 +135,6 @@ export default function InvoiceView() {
           .items-desktop tfoot { display: table-footer-group; }
           .items-desktop tr    { page-break-inside: avoid; }
 
-          /* Paper-sheet styling */
           .invoice-paper {
             box-shadow: none !important;
             border: none !important;
@@ -178,16 +177,12 @@ export default function InvoiceView() {
       <div className="min-h-screen bg-slate-100 py-4 sm:py-6 lg:py-8 px-2 sm:px-4">
         <div className="invoice-paper max-w-3xl mx-auto bg-white rounded-2xl shadow-xl overflow-hidden">
 
-          {/* Accent bar */}
           <div className="h-1.5 bg-gradient-to-r from-sky-500 via-sky-400 to-emerald-500" />
 
           <div className="p-5 sm:p-8 lg:p-14">
 
-            {/* ═══════════════════════════════════════════════════════
-               HEADER
-               ═══════════════════════════════════════════════════════ */}
+            {/* HEADER */}
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-5 sm:gap-6 mb-8 sm:mb-10">
-
               <div className="flex items-start gap-3 sm:gap-4 min-w-0">
                 <div className="relative h-12 w-12 sm:h-16 sm:w-16 shrink-0">
                   <Image
@@ -245,9 +240,7 @@ export default function InvoiceView() {
               </div>
             </div>
 
-            {/* ═══════════════════════════════════════════════════════
-               BILL TO + INVOICE DATE
-               ═══════════════════════════════════════════════════════ */}
+            {/* BILL TO + DATE */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 mb-8 sm:mb-10">
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                 <div className="flex items-center gap-1.5 mb-2">
@@ -297,14 +290,7 @@ export default function InvoiceView() {
               </div>
             </div>
 
-            {/* ═══════════════════════════════════════════════════════
-               ITEMS
-               ─────────────────────────────────────────────────────
-               Desktop: shown on screen ≥ md AND on print (single table)
-               Mobile:  shown only on small screens, hidden in print
-               ═══════════════════════════════════════════════════════ */}
-
-            {/* Desktop table — also the print table */}
+            {/* DESKTOP ITEMS TABLE */}
             <div className="items-desktop hidden md:block rounded-xl overflow-hidden border border-slate-200 mb-6">
               <table className="w-full">
                 <thead>
@@ -360,7 +346,7 @@ export default function InvoiceView() {
               </table>
             </div>
 
-            {/* Mobile cards — hidden in print via CSS */}
+            {/* MOBILE ITEMS */}
             <div className="items-mobile md:hidden mb-6 space-y-3">
               <div className="flex items-center gap-2 mb-2">
                 <div className="h-1 w-1 rounded-full bg-sky-500" />
@@ -422,9 +408,7 @@ export default function InvoiceView() {
               })}
             </div>
 
-            {/* ═══════════════════════════════════════════════════════
-               PAYMENT SUMMARY — screen only
-               ═══════════════════════════════════════════════════════ */}
+            {/* PAYMENT SUMMARY */}
             <div className="no-print mb-6 sm:mb-8">
               {isPaid ? (
                 <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-4 sm:p-5">
@@ -492,7 +476,7 @@ export default function InvoiceView() {
               )}
             </div>
 
-            {/* Print-only Total tile */}
+            {/* Print-only Total */}
             <div className="hidden print:block mb-8">
               <div className="rounded-xl border border-slate-300 bg-slate-50 p-4">
                 <div className="flex items-center justify-between">
@@ -506,9 +490,7 @@ export default function InvoiceView() {
               </div>
             </div>
 
-            {/* ═══════════════════════════════════════════════════════
-               PAYMENTS RECEIVED — screen only
-               ═══════════════════════════════════════════════════════ */}
+            {/* PAYMENTS RECEIVED */}
             {payments.length > 0 && (
               <div className="no-print mb-6 sm:mb-8 rounded-xl border border-slate-200 overflow-hidden">
                 <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-50 via-white to-white border-b border-slate-100">
@@ -566,9 +548,7 @@ export default function InvoiceView() {
               </div>
             )}
 
-            {/* ═══════════════════════════════════════════════════════
-               NOTES
-               ═══════════════════════════════════════════════════════ */}
+            {/* NOTES */}
             {invoice.notes && (
               <div className="mb-6 sm:mb-8 rounded-xl border border-sky-100 bg-sky-50/60 p-3.5">
                 <div className="flex items-start gap-2">
@@ -580,9 +560,7 @@ export default function InvoiceView() {
               </div>
             )}
 
-            {/* ═══════════════════════════════════════════════════════
-               THANK YOU
-               ═══════════════════════════════════════════════════════ */}
+            {/* THANK YOU */}
             <div className="text-center mb-8 sm:mb-10">
               <div className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 px-4 sm:px-5 py-2 text-white shadow-md shadow-sky-500/20">
                 <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -594,9 +572,7 @@ export default function InvoiceView() {
               </div>
             </div>
 
-            {/* ═══════════════════════════════════════════════════════
-               BANK DETAILS
-               ═══════════════════════════════════════════════════════ */}
+            {/* BANK DETAILS */}
             <div className="rounded-xl border border-slate-200 overflow-hidden">
               <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-slate-50 to-white border-b border-slate-100">
                 <div className="h-1.5 w-1.5 rounded-full bg-sky-500" />
@@ -624,9 +600,7 @@ export default function InvoiceView() {
               </div>
             </div>
 
-            {/* ═══════════════════════════════════════════════════════
-               FOOTER
-               ═══════════════════════════════════════════════════════ */}
+            {/* FOOTER */}
             <div className="mt-6 sm:mt-8 pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div className="text-[10px] text-slate-400 text-center sm:text-left">
                 Generated by{' '}
