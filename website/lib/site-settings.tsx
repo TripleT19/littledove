@@ -31,7 +31,7 @@ const DEFAULTS: SiteSettings = {
   contact_email:       SITE.email,
   whatsapp_number:     SITE.whatsapp,
   physical_address:    "UNILIA Laws Campus, Lilongwe, Malawi",
-  office_hours:        'Mon–Fri · 8am–6pm',
+  office_hours:        'Mon–Sun · 6am–9pm',
   facebook_url:        '',
   instagram_url:       '',
   twitter_url:         '',
