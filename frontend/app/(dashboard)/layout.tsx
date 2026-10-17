@@ -43,6 +43,7 @@ const GROUPS: NavGroup[] = [
       { href: '/inquiries',     label: 'Inbox',         icon: Inbox },
       { href: '/reports',       label: 'Reports',       icon: BarChart3 },
       { href: '/notifications', label: 'Notifications', icon: Bell },
+      { href: '/profile',       label: 'My Profile',    icon: UserCircle },
     ],
   },
   {
@@ -241,7 +242,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [title, setTitle]           = useState<string>('Dashboard');
   const [collapsed, setCollapsed]   = useState(false);
 
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  /* ── ACCORDION: exactly one group can be expanded at a time ── */
+  const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
 
   useEffect(() => { setTitle(pageTitle(pathname)); }, [pathname]);
 
@@ -256,17 +258,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);
 
+  /* ── Restore sidebar + group state ──────────────────────── */
   useEffect(() => {
     try {
       const rawC = localStorage.getItem('ld_sidebar_collapsed');
       if (rawC === '1') setCollapsed(true);
 
-      const rawG = localStorage.getItem('ld_sidebar_groups');
-      if (rawG) {
-        const arr = JSON.parse(rawG);
-        if (Array.isArray(arr)) {
-          setCollapsedGroups(new Set(arr.filter((x) => typeof x === 'string')));
-        }
+      /* Single expanded-group key (not a set) — accordion */
+      const rawG = localStorage.getItem('ld_sidebar_expanded_group');
+      if (rawG && typeof rawG === 'string' && rawG.length > 0) {
+        setExpandedGroup(rawG);
       }
     } catch { /* ignore */ }
   }, []);
@@ -279,13 +280,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     });
   }, []);
 
+  /* Clicking a group header:
+     - If it's already open → close it (all collapsed)
+     - If it's closed → open it and collapse everything else */
   const toggleGroup = useCallback((key: string) => {
-    setCollapsedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+    setExpandedGroup((prev) => {
+      const next = prev === key ? null : key;
       try {
-        localStorage.setItem('ld_sidebar_groups', JSON.stringify(Array.from(next)));
+        if (next) localStorage.setItem('ld_sidebar_expanded_group', next);
+        else      localStorage.removeItem('ld_sidebar_expanded_group');
       } catch { /* ignore */ }
       return next;
     });
@@ -336,7 +339,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     [allowedList.join('|')],
   );
 
-  /* ── Auto-expand the group that contains the active page ── */
+  /* ── Auto-expand the group that contains the active page ──
+     Runs on navigation. Sets the active group as the only open one. */
   useEffect(() => {
     if (!user) return;
     const allowed = NAV[user.role] || ['/dashboard'];
@@ -349,14 +353,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     )?.key;
 
     if (!activeGroupKey) return;
-    setCollapsedGroups((prev) => {
-      if (!prev.has(activeGroupKey)) return prev;
-      const next = new Set(prev);
-      next.delete(activeGroupKey);
-      try {
-        localStorage.setItem('ld_sidebar_groups', JSON.stringify(Array.from(next)));
-      } catch { /* ignore */ }
-      return next;
+
+    setExpandedGroup((prev) => {
+      if (prev === activeGroupKey) return prev;
+      try { localStorage.setItem('ld_sidebar_expanded_group', activeGroupKey); }
+      catch { /* ignore */ }
+      return activeGroupKey;
     });
   }, [pathname, user]);
 
@@ -366,6 +368,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const renderNavItems = () => {
     if (!user) {
+      /* Skeleton */
       return (
         <div className="space-y-1">
           {Array.from({ length: 6 }).map((_, i) => (
@@ -384,7 +387,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       );
     }
 
-    /* ICON-ONLY MODE */
+    /* ══════════════════════════════════════════════════════════
+       ICON-ONLY MODE (collapsed sidebar) — groups are flat
+       ══════════════════════════════════════════════════════════ */
     if (collapsed) {
       return (
         <div className="space-y-0.5">
@@ -406,10 +411,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                         : 'text-slate-600 hover:bg-slate-100 hover:text-sky-700 active:bg-slate-200',
                     )}
                   >
-                    <Icon className={cn(
-                      'h-[18px] w-[18px]',
-                      active ? 'text-white' : 'text-slate-400 group-hover:text-sky-600',
-                    )} />
+                    <Icon
+                      className={cn(
+                        'h-[18px] w-[18px]',
+                        active ? 'text-white' : 'text-slate-400 group-hover:text-sky-600',
+                      )}
+                    />
                     {active && (
                       <span className="absolute -right-0.5 top-1/2 -translate-y-1/2 h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_0_2px_rgba(255,255,255,1)]" />
                     )}
@@ -425,42 +432,50 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       );
     }
 
-    /* GROUPED MODE */
+    /* ══════════════════════════════════════════════════════════
+       GROUPED / ACCORDION MODE — only one group open at a time
+       ══════════════════════════════════════════════════════════ */
     return (
-      <div className="space-y-3">
+      <div className="space-y-2">
         {filteredGroups.map((group) => {
-          const isGroupCollapsed = collapsedGroups.has(group.key);
+          const isOpen = expandedGroup === group.key;
           const hasActive = group.items.some(
             (i) => pathname === i.href || pathname.startsWith(i.href + '/'),
           );
 
           return (
             <div key={group.key}>
+              {/* ── Group header ───────────────────────── */}
               <button
                 type="button"
                 onClick={() => toggleGroup(group.key)}
-                aria-expanded={!isGroupCollapsed}
+                aria-expanded={isOpen}
                 className={cn(
                   'w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg',
                   'text-[10px] font-bold uppercase tracking-[0.14em]',
-                  'text-slate-400 hover:text-slate-600 hover:bg-slate-50 transition-colors',
+                  'transition-colors',
+                  isOpen
+                    ? 'text-sky-700 bg-sky-50/60'
+                    : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50',
                 )}
               >
                 <span className="truncate flex items-center gap-1.5">
                   {group.label}
-                  {hasActive && isGroupCollapsed && (
+                  {/* Dot indicating this collapsed group holds the active page */}
+                  {hasActive && !isOpen && (
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
                   )}
                 </span>
                 <ChevronDown
                   className={cn(
                     'h-3 w-3 shrink-0 transition-transform duration-200',
-                    isGroupCollapsed && '-rotate-90',
+                    !isOpen && '-rotate-90',
                   )}
                 />
               </button>
 
-              {!isGroupCollapsed && (
+              {/* ── Items ──────────────────────────────── */}
+              {isOpen && (
                 <div className="space-y-0.5 mt-0.5">
                   {group.items.map(({ href, label, icon: Icon, badge }) => {
                     const active = pathname === href || pathname.startsWith(href + '/');
@@ -476,16 +491,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                             : 'text-slate-600 hover:bg-slate-100 hover:text-sky-700 active:bg-slate-200',
                         )}
                       >
-                        <Icon className={cn(
-                          'h-[18px] w-[18px] shrink-0 transition-colors',
-                          active ? 'text-white' : 'text-slate-400 group-hover:text-sky-600',
-                        )} />
+                        <Icon
+                          className={cn(
+                            'h-[18px] w-[18px] shrink-0 transition-colors',
+                            active ? 'text-white' : 'text-slate-400 group-hover:text-sky-600',
+                          )}
+                        />
                         <span className="truncate flex-1">{label}</span>
                         {badge && (
-                          <span className={cn(
-                            'shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider',
-                            active ? 'bg-white/20 text-white' : 'bg-red-50 text-red-600',
-                          )}>
+                          <span
+                            className={cn(
+                              'shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider',
+                              active ? 'bg-white/20 text-white' : 'bg-red-50 text-red-600',
+                            )}
+                          >
                             {badge}
                           </span>
                         )}
@@ -561,6 +580,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </button>
       )}
 
+      {/* Scrollable nav */}
       <nav className="flex-1 overflow-y-auto overflow-x-hidden py-3 px-2">
         {renderNavItems()}
       </nav>
