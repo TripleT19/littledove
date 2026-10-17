@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import {
-  MapPin, Phone, Mail, MessageCircle, Clock, ArrowRight,
+  MapPin, Phone, Mail, MessageCircle, Clock, ArrowUpRight, Sparkles,
 } from 'lucide-react';
 import { FacebookIcon, InstagramIcon } from '@/components/ui/BrandIcons';
 import { SITE, CAMPUSES } from '@/lib/config';
@@ -52,7 +52,7 @@ export function Footer() {
         <div className="absolute -bottom-32 -left-32 h-80 w-80 rounded-full bg-gradient-to-br from-emerald-400/20 to-sky-400/15 blur-3xl" />
       </div>
 
-      <div className="container-x relative py-14">
+      <div className="container-x relative pt-14 pb-4">
         <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
           {/* ══ BRAND ══════════════════════════════════════ */}
           <div>
@@ -288,41 +288,27 @@ export function Footer() {
         </div>
 
         {/* ══ BOTTOM BAR ═══════════════════════════════════ */}
-        <div className="mt-12 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11.5px] text-white/60">
+        <div className="mt-10 pt-5 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11.5px] text-white/60">
           <div className="flex items-center gap-1.5">
             <span>© {year}</span>
             <span className="font-bold text-white">{settings.company_name}</span>
             <span>· All rights reserved.</span>
           </div>
-          <div className="flex items-center gap-4">
-            <Link
-              href="/privacy"
-              className="hover:text-white font-semibold transition"
-            >
-              Privacy
-            </Link>
-            <span className="h-3 w-px bg-white/20" />
-            <Link
-              href="/terms"
-              className="hover:text-white font-semibold transition"
-            >
-              Terms
-            </Link>
-            {hasWhatsApp && (
-              <>
-                <span className="h-3 w-px bg-white/20" />
-                <a
-                  href={whatsappLink()}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 font-semibold transition"
-                >
-                  Support
-                  <ArrowRight className="h-3 w-3" />
-                </a>
-              </>
-            )}
-          </div>
+
+          <a
+            href="https://www.nzerutechsolutions.com"
+            target="_blank"
+            rel="noreferrer noopener"
+            title="Visit Nzeru Tech Solutions"
+            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 transition hover:border-white/30 hover:bg-white/20"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+            <span className="text-[11px] font-medium text-white/70">Designed by</span>
+            <span className="text-[11.5px] font-bold text-sky-300">
+              Nzeru Tech Solutions
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 text-white/50" />
+          </a>
         </div>
       </div>
     </footer>

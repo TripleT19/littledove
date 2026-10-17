@@ -5,6 +5,7 @@ import { SiteSettingsProvider } from '@/lib/site-settings';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { WhatsAppButton } from '@/components/layout/WhatsAppButton';
+import { ScrollToTop } from '@/components/layout/ScrollToTop';
 import { SITE } from '@/lib/config';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
@@ -38,13 +39,18 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={inter.variable}>
+    <html
+      lang="en"
+      className={inter.variable}
+      data-scroll-behavior="smooth"
+    >
       <body className="min-h-screen flex flex-col">
         <SiteSettingsProvider>
           <Header />
           <main className="flex-1">{children}</main>
           <Footer />
           <WhatsAppButton />
+          <ScrollToTop />
         </SiteSettingsProvider>
       </body>
     </html>
