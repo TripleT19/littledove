@@ -4,6 +4,7 @@ import {
   MapPin, Clock, Utensils, Coffee, CakeSlice, ArrowUpRight, Store,
 } from 'lucide-react';
 import { fmtMoney } from '@/lib/utils';
+import { safeSlug } from '@/lib/slug';
 import type { OutletSummary, OpeningHours } from '@/lib/types';
 
 const TYPE_ICON: Record<string, React.ElementType> = {
@@ -29,10 +30,8 @@ const TYPE_ACCENT: Record<string, string> = {
   default:    'from-sky-500 to-emerald-500',
 };
 
-function todayHoursFromList(
-  hours: OpeningHours[] | undefined | null,
-): OpeningHours | null {
-  if (!hours || hours.length === 0) return null;
+function todayHoursFromList(hours?: OpeningHours[] | null): OpeningHours | null {
+  if (!hours?.length) return null;
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long' });
   return hours.find((h) => h.day === today) ?? null;
 }
@@ -53,8 +52,9 @@ function isOpenNow(hours: OpeningHours | null): boolean {
 }
 
 export function OutletCard({ outlet }: { outlet: OutletSummary }) {
-  // Guard: never render a card without a valid slug
-  if (!outlet.slug || outlet.slug === 'null') return null;
+  /* ── Slug must come from the API response ──────────────── */
+  const slug = safeSlug(outlet.slug);
+  if (!slug) return null; // don't emit a dead link
 
   const Icon    = TYPE_ICON[outlet.type] ?? TYPE_ICON.default;
   const label   = TYPE_LABEL[outlet.type] ?? outlet.type;
@@ -75,7 +75,7 @@ export function OutletCard({ outlet }: { outlet: OutletSummary }) {
 
   return (
     <Link
-      href={`/restaurants/${outlet.slug}`}
+      href={`/restaurants/${slug}`}
       className="group relative rounded-3xl overflow-hidden bg-white border border-slate-200/60 shadow-[0_1px_3px_rgba(16,24,40,.06)] hover:shadow-[0_24px_48px_-16px_rgba(16,24,40,.18)] hover:-translate-y-1.5 transition-all duration-500 flex flex-col"
     >
       <div className="relative aspect-[16/11] overflow-hidden bg-slate-100">

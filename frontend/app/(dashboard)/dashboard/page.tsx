@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
   ClipboardList, ShoppingBag, UtensilsCrossed, Receipt, Home, Car,
@@ -8,10 +8,10 @@ import {
   AlertTriangle, Clock, CheckCircle2, ArrowRight, Loader2,
   RefreshCw, Sparkles, Building2, DollarSign, Calendar,
   BedDouble, ChefHat, ShieldCheck, ShieldAlert, Wrench,
-  MapPin, Gauge,
+  MapPin, Gauge, Bell,
 } from 'lucide-react';
 import { api } from '@/lib/api';
-import { fmtMoney, fmtNum, fmtDate } from '@/lib/dates';
+import { fmtMoney, fmtNum, fmtDate, fmtDateTime } from '@/lib/dates';
 import { getUser, User } from '@/lib/auth';
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -32,6 +32,48 @@ interface CarHireStats {
     service_overdue?: number;
   };
   revenue?: { total?: number; this_month?: number };
+}
+
+interface OnlineSummary {
+  subscriptions: { count: number; revenue: number };
+  hostel:        { count: number; revenue: number };
+  orders:        { count: number; revenue: number };
+  total:         { count: number; revenue: number };
+}
+
+interface RecentOnline {
+  type: string;
+  customer: string | null;
+  reference: string;
+  amount: number;
+  at: string | null;
+  currency: string;
+}
+
+interface RecentDownload {
+  id: number;
+  user: string;
+  role: string;
+  reports: string[];
+  format: string;
+  file_name: string;
+  rows_count: number;
+  created_at: string | null;
+}
+
+interface NewOrdersResponse {
+  count: number;
+  items: Array<{
+    id: number;
+    order_no: string;
+    status: string;
+    total: number;
+    currency: string;
+    customer: string;
+    outlet: { id: number; name: string } | null;
+    items: number;
+    created_at: string | null;
+  }>;
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -76,6 +118,13 @@ export default function DashboardPage() {
   const [carIssues, setCarIssues]     = useState<AnyObj[]>([]);
   const [carMaintenance, setCarMaintenance] = useState<AnyObj[]>([]);
 
+  /* Online + new-orders */
+  const [onlineSummary, setOnlineSummary] = useState<OnlineSummary | null>(null);
+  const [recentOnline, setRecentOnline]   = useState<RecentOnline[]>([]);
+  const [recentDownloads, setRecentDownloads] = useState<RecentDownload[]>([]);
+  const [newOrders, setNewOrders] = useState<NewOrdersResponse | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   /* ══════════════════════════════════════════════════════════════════
      BOOTSTRAP
      ══════════════════════════════════════════════════════════════════ */
@@ -103,6 +152,30 @@ export default function DashboardPage() {
   const isDriver   = me && me.role === 'driver';
   const isCustomer = me && me.role === 'customer';
 
+  /* ══════════════════════════════════════════════════════════════════
+     NEW ORDERS — poll every 30s
+     ══════════════════════════════════════════════════════════════════ */
+  const loadNewOrders = useCallback(async () => {
+    if (!me || isDriver) return;
+    try {
+      const { data } = await api.get<NewOrdersResponse>('/reports/new-orders');
+      setNewOrders(data);
+    } catch { /* silent */ }
+  }, [me, isDriver]);
+
+  useEffect(() => {
+    if (!me || isDriver) return;
+    loadNewOrders();
+
+    pollRef.current = setInterval(loadNewOrders, 30_000);
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, [me, isDriver, loadNewOrders]);
+
+  /* ══════════════════════════════════════════════════════════════════
+     MAIN LOAD
+     ══════════════════════════════════════════════════════════════════ */
   const load = useCallback(async () => {
     if (!me) return;
     setLoading(true);
@@ -136,9 +209,7 @@ export default function DashboardPage() {
         : [];
 
       const customerCalls: Promise<any>[] = isCustomer
-        ? [
-            api.get('/hostel-bookings').catch(() => ({ data: [] })),
-          ]
+        ? [api.get('/hostel-bookings').catch(() => ({ data: [] }))]
         : [];
 
       const [ordersR, subsR, carBookingsR, ...rest] = await Promise.all([
@@ -170,6 +241,16 @@ export default function DashboardPage() {
       } else if (isCustomer) {
         setBookings(asArray(rest[idx++]?.data));
       }
+
+      /* Online + downloads — managers only */
+      if (isManager) {
+        try {
+          const { data } = await api.get('/reports/online-activity');
+          setOnlineSummary(data?.summary ?? null);
+          setRecentOnline(Array.isArray(data?.recent) ? data.recent : []);
+          setRecentDownloads(Array.isArray(data?.recent_downloads) ? data.recent_downloads : []);
+        } catch { /* silent */ }
+      }
     } catch {
       /* best-effort */
     } finally {
@@ -185,13 +266,13 @@ export default function DashboardPage() {
   const refresh = () => {
     setRefreshing(true);
     load();
+    loadNewOrders();
   };
 
   /* ══════════════════════════════════════════════════════════════════
      METRICS
      ══════════════════════════════════════════════════════════════════ */
   const metrics = useMemo(() => {
-    /* ── ORDERS ─────────────────────────────────────────── */
     const openOrders = orders.filter((o) =>
       ['pending', 'preparing', 'ready', 'in_progress'].includes(o.status)
     ).length;
@@ -199,11 +280,9 @@ export default function DashboardPage() {
       ? orders.filter((o) => (o.created_at || '').slice(0, 10) === today).length
       : 0;
 
-    /* ── SUBSCRIPTIONS ─────────────────────────────────── */
     const activeSubs  = subscriptions.filter((s) => s.status === 'active').length;
     const subsRevenue = subscriptions.reduce((s, x) => s + Number(x.amount_paid ?? 0), 0);
 
-    /* ── DAILY SHEETS ──────────────────────────────────── */
     const openSheets     = sheets.filter((s) => s.status === 'open').length;
     const pendingSheets  = sheets.filter((s) => s.status === 'submitted').length;
     const rejectedSheets = sheets.filter((s) => s.status === 'rejected').length;
@@ -214,7 +293,6 @@ export default function DashboardPage() {
           .reduce((sum, s) => sum + Number(s.total_revenue ?? 0), 0)
       : 0;
 
-    /* ── INVOICES ──────────────────────────────────────── */
     const invoiceTotals = invoices.reduce(
       (acc, i) => {
         const total = Number(i.total ?? 0);
@@ -230,21 +308,17 @@ export default function DashboardPage() {
     );
     const invoiceCount = invoices.length;
 
-    /* ── HOSTELS ───────────────────────────────────────── */
     const totalBeds     = hostels.reduce((s, h) => s + Number(h.total_beds ?? 0), 0);
     const occupiedBeds  = hostels.reduce((s, h) => s + Number(h.occupied_beds ?? 0), 0);
     const occupancyRate = totalBeds ? Math.round((occupiedBeds / totalBeds) * 100) : 0;
     const hostelCollected = occupants.reduce((s, o) => s + Number(o.paid_this_month ?? 0), 0);
     const hostelOutstanding = occupants.reduce((s, o) => s + Number(o.balance_this_month ?? 0), 0);
 
-    /* ── EXPENSES ─────────────────────────────────────── */
     const expenseThisMonth = Number(expenseStats?.this_month ?? 0);
     const expensePending   = Number(expenseStats?.pending ?? 0);
 
-    /* ── INVENTORY ────────────────────────────────────── */
     const lowStock = inventory.filter((i) => Number(i.quantity) <= Number(i.reorder_level));
 
-    /* ── CAR HIRE ─────────────────────────────────────── */
     const fleetTotal      = carStats?.vehicles?.total ?? 0;
     const fleetAvailable  = carStats?.vehicles?.available ?? 0;
     const fleetOnTrip     = carStats?.vehicles?.on_trip ?? 0;
@@ -273,7 +347,6 @@ export default function DashboardPage() {
       (carStats?.compliance?.fitness_expired ?? 0) +
       (carStats?.compliance?.service_overdue ?? 0);
 
-    /* ── BOOKINGS visible to current user (driver/customer) ─── */
     const myCarBookings = carBookings.filter((b) =>
       isDriver   ? b.driver?.id === me?.id || b.driver_name?.toLowerCase().includes((me?.full_name || '').toLowerCase())
       : isCustomer ? b.user?.id === me?.id
@@ -283,9 +356,10 @@ export default function DashboardPage() {
       ['pending', 'confirmed', 'ongoing'].includes(b.status)
     ).length;
 
-    /* ── NET POSITION ──────────────────────────────────── */
     const revenueTotal = monthRevenue + hostelCollected + carRevenueMonth;
     const netThisMonth = revenueTotal - expenseThisMonth;
+
+    const onlineRevenue = onlineSummary?.total?.revenue ?? 0;
 
     return {
       openOrders, todayOrders,
@@ -295,7 +369,6 @@ export default function DashboardPage() {
       totalBeds, occupiedBeds, occupancyRate, hostelCollected, hostelOutstanding,
       expenseThisMonth, expensePending,
       lowStock,
-      /* car hire */
       fleetTotal, fleetAvailable, fleetOnTrip, fleetMaint, fleetOOS,
       bookingsPending, bookingsConfirmed, bookingsOngoing, bookingsCompleted,
       carRevenueMonth, carRevenueTotal,
@@ -304,11 +377,12 @@ export default function DashboardPage() {
       complianceAlerts,
       myUpcoming,
       revenueTotal, netThisMonth,
+      onlineRevenue,
     };
   }, [
     today, monthISO, orders, subscriptions, sheets, invoices, hostels,
     occupants, inventory, expenseStats, carStats, carBookings, me,
-    isDriver, isCustomer,
+    isDriver, isCustomer, onlineSummary,
   ]);
 
   /* ══════════════════════════════════════════════════════════════════
@@ -351,9 +425,21 @@ export default function DashboardPage() {
           href: '/expenses',
         });
       });
+
+      /* Recent report downloads */
+      recentDownloads.slice(0, 2).forEach((d) => {
+        feed.push({
+          id: `dl-${d.id}`,
+          kind: 'Report',
+          title: `Report downloaded · ${d.reports.slice(0, 2).join(', ')}${d.reports.length > 2 ? ` +${d.reports.length - 2}` : ''}`,
+          sub: `${d.user} · ${d.format.toUpperCase()} · ${d.rows_count} rows`,
+          date: (d.created_at || '').slice(0, 10),
+          tone: 'sky',
+          href: '/reports',
+        });
+      });
     }
 
-    /* Car hire activity */
     carBookings.slice(0, 4).forEach((b) => {
       const tone: any =
         b.status === 'completed' ? 'emerald'
@@ -401,7 +487,7 @@ export default function DashboardPage() {
       .filter((x) => x.date)
       .sort((a, b) => (b.date > a.date ? 1 : -1))
       .slice(0, 8);
-  }, [sheets, expenses, orders, carBookings, carIssues, isManager, isChef]);
+  }, [sheets, expenses, orders, carBookings, carIssues, isManager, isChef, recentDownloads]);
 
   /* ══════════════════════════════════════════════════════════════════
      RENDER
@@ -417,8 +503,66 @@ export default function DashboardPage() {
     );
   }
 
+  const newOrdersCount = newOrders?.count ?? 0;
+  const showOrdersBanner = newOrdersCount > 0 && (isManager || isChef || isCustomer);
+
   return (
     <div className="animate-fade-up space-y-5 sm:space-y-6">
+
+      {/* ══════════════════════════════════════════════════════════════
+         NEW ORDERS BANNER
+         ══════════════════════════════════════════════════════════════ */}
+      {showOrdersBanner && (
+        <Link
+          href="/orders"
+          className="block rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 p-4 sm:p-5 text-white shadow-lg shadow-orange-500/25 hover:shadow-xl transition group"
+        >
+          <div className="flex items-center gap-3 sm:gap-4">
+            <div className="relative shrink-0">
+              <div className="grid h-12 w-12 place-items-center rounded-xl bg-white/20 backdrop-blur-sm ring-1 ring-white/30">
+                <Bell className="h-5 w-5" />
+              </div>
+              <span className="absolute -top-1 -right-1 grid h-6 min-w-[24px] place-items-center rounded-full bg-white text-orange-600 text-[11px] font-extrabold px-1.5 shadow-md animate-pulse">
+                {newOrdersCount > 99 ? '99+' : newOrdersCount}
+              </span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-[15px] sm:text-[16px] font-extrabold leading-tight">
+                {newOrdersCount === 1 ? '1 new order waiting' : `${newOrdersCount} new orders waiting`}
+              </div>
+              <div className="text-[12px] sm:text-[13px] text-white/85 mt-0.5">
+                {isCustomer
+                  ? 'You have paid orders in progress'
+                  : isChef
+                    ? 'Your outlet has orders waiting to be claimed'
+                    : 'Orders across outlets waiting to be picked up'}
+              </div>
+            </div>
+            <ArrowRight className="h-5 w-5 shrink-0 group-hover:translate-x-1 transition-transform" />
+          </div>
+
+          {/* Tiny preview row */}
+          {newOrders?.items && newOrders.items.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-white/20 flex flex-wrap gap-1.5">
+              {newOrders.items.slice(0, 3).map((o) => (
+                <span
+                  key={o.id}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/15 backdrop-blur-sm px-2 py-1 text-[10.5px] font-bold"
+                >
+                  <span className="font-mono">{o.order_no}</span>
+                  <span className="opacity-80">·</span>
+                  <span>{fmtMoney(o.total)}</span>
+                </span>
+              ))}
+              {newOrdersCount > 3 && (
+                <span className="inline-flex items-center rounded-lg bg-white/15 backdrop-blur-sm px-2 py-1 text-[10.5px] font-bold">
+                  +{newOrdersCount - 3} more
+                </span>
+              )}
+            </div>
+          )}
+        </Link>
+      )}
 
       {/* ══════════════════════════════════════════════════════════════
          HERO
@@ -497,6 +641,46 @@ export default function DashboardPage() {
             icon={ShieldCheck}
             tone={metrics.pendingSheets > 0 ? 'amber' : 'emerald'}
             href="/daily-sheets"
+          />
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════
+         ONLINE ACTIVITY (managers only)
+         ══════════════════════════════════════════════════════════════ */}
+      {isManager && onlineSummary && (
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
+          <KpiCard
+            label="Online Revenue"
+            value={fmtMoney(onlineSummary.total.revenue)}
+            sub={`${onlineSummary.total.count} transaction${onlineSummary.total.count === 1 ? '' : 's'} via PayChangu`}
+            icon={Sparkles}
+            tone="emerald"
+            href="/reports"
+          />
+          <KpiCard
+            label="Online Meal Plans"
+            value={fmtMoney(onlineSummary.subscriptions.revenue)}
+            sub={`${onlineSummary.subscriptions.count} subscription${onlineSummary.subscriptions.count === 1 ? '' : 's'}`}
+            icon={UtensilsCrossed}
+            tone="sky"
+            href="/subscriptions"
+          />
+          <KpiCard
+            label="Online Hostel Payments"
+            value={fmtMoney(onlineSummary.hostel.revenue)}
+            sub={`${onlineSummary.hostel.count} payment${onlineSummary.hostel.count === 1 ? '' : 's'}`}
+            icon={BedDouble}
+            tone="amber"
+            href="/hostels"
+          />
+          <KpiCard
+            label="Online Food Orders"
+            value={fmtMoney(onlineSummary.orders.revenue)}
+            sub={`${onlineSummary.orders.count} order${onlineSummary.orders.count === 1 ? '' : 's'}`}
+            icon={ShoppingBag}
+            tone="rose"
+            href="/orders"
           />
         </div>
       )}
@@ -584,6 +768,7 @@ export default function DashboardPage() {
             sub="Open orders"
             icon={ChefHat}
             tone="sky"
+            href="/orders"
           />
         </div>
       )}
@@ -642,7 +827,6 @@ export default function DashboardPage() {
          ══════════════════════════════════════════════════════════════ */}
       {isManager && (
         <div className="grid gap-4 lg:grid-cols-3">
-          {/* Fleet status */}
           <div className="card !p-5">
             <SectionHeader icon={Car} title="Fleet Status" href="/car-hire" tone="sky" />
             <div className="mt-4 space-y-3">
@@ -653,7 +837,6 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Bookings breakdown */}
           <div className="card !p-5">
             <SectionHeader icon={ClipboardList} title="Car Bookings" href="/car-hire" tone="amber" />
             <div className="mt-4 grid grid-cols-2 gap-3">
@@ -664,34 +847,13 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Issues + maintenance */}
           <div className="card !p-5">
             <SectionHeader icon={ShieldAlert} title="Fleet Health" href="/car-hire" tone="rose" />
             <div className="mt-4 space-y-3">
-              <RowItem
-                label="Open issues"
-                value={fmtNum(metrics.carIssuesOpen)}
-                tone={metrics.carIssuesOpen > 0 ? 'amber' : 'emerald'}
-                icon={AlertTriangle}
-              />
-              <RowItem
-                label="Critical issues"
-                value={fmtNum(metrics.carIssuesCritical)}
-                tone={metrics.carIssuesCritical > 0 ? 'rose' : 'emerald'}
-                icon={ShieldAlert}
-              />
-              <RowItem
-                label="Scheduled maintenance"
-                value={fmtNum(metrics.maintenanceScheduled)}
-                tone="sky"
-                icon={Wrench}
-              />
-              <RowItem
-                label="Overdue maintenance"
-                value={fmtNum(metrics.maintenanceOverdue)}
-                tone={metrics.maintenanceOverdue > 0 ? 'rose' : 'emerald'}
-                icon={Clock}
-              />
+              <RowItem label="Open issues" value={fmtNum(metrics.carIssuesOpen)} tone={metrics.carIssuesOpen > 0 ? 'amber' : 'emerald'} icon={AlertTriangle} />
+              <RowItem label="Critical issues" value={fmtNum(metrics.carIssuesCritical)} tone={metrics.carIssuesCritical > 0 ? 'rose' : 'emerald'} icon={ShieldAlert} />
+              <RowItem label="Scheduled maintenance" value={fmtNum(metrics.maintenanceScheduled)} tone="sky" icon={Wrench} />
+              <RowItem label="Overdue maintenance" value={fmtNum(metrics.maintenanceOverdue)} tone={metrics.maintenanceOverdue > 0 ? 'rose' : 'emerald'} icon={Clock} />
             </div>
           </div>
         </div>
@@ -703,7 +865,6 @@ export default function DashboardPage() {
       {isManager && (
         <>
           <div className="grid gap-4 lg:grid-cols-3">
-            {/* Invoice status */}
             <div className="card !p-5">
               <SectionHeader icon={Receipt} title="Invoices" href="/invoices" tone="sky" />
               <div className="mt-3 grid grid-cols-2 gap-3">
@@ -720,7 +881,6 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Hostels */}
             <div className="card !p-5">
               <SectionHeader icon={BedDouble} title="Hostels" href="/hostels" tone="emerald" />
               <div className="mt-3">
@@ -755,7 +915,6 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Expense mix */}
             <div className="card !p-5">
               <SectionHeader icon={Wallet} title="Top Expense Categories" href="/expenses" tone="rose" />
               <div className="mt-3 space-y-2">
@@ -791,7 +950,6 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Alerts */}
           <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
             <AlertCard
               tone={metrics.pendingSheets > 0 ? 'amber' : 'emerald'}
@@ -833,7 +991,6 @@ export default function DashboardPage() {
          ACTIVITY + QUICK ACTIONS
          ══════════════════════════════════════════════════════════════ */}
       <div className="grid gap-4 lg:grid-cols-3">
-
         <div className="lg:col-span-2 card !p-5">
           <div className="flex items-center justify-between mb-4 gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -891,21 +1048,21 @@ export default function DashboardPage() {
 
           <div className="space-y-2">
             {(isManager ? [
+              { href: '/orders',       label: 'View All Orders',     icon: ShoppingBag, tone: 'sky' },
               { href: '/daily-sheets', label: 'Review Daily Sheets', icon: ClipboardList, tone: 'sky' },
               { href: '/car-hire',     label: 'Manage Car Hire',     icon: Car,           tone: 'sky' },
               { href: '/expenses',     label: 'Approve Expenses',    icon: Wallet,        tone: 'rose' },
               { href: '/invoices',     label: 'Issue Invoice',       icon: Receipt,       tone: 'emerald' },
               { href: '/inventory',    label: 'Check Inventory',     icon: Package,       tone: 'amber' },
-              { href: '/hostels',      label: 'Hostel Occupants',    icon: Home,          tone: 'sky' },
               { href: '/reports',      label: 'View Reports',        icon: BarChart3,     tone: 'emerald' },
             ] : isChef ? [
+              { href: '/orders',       label: 'View Orders',         icon: ShoppingBag,   tone: 'emerald' },
               { href: '/daily-sheets', label: 'Take / Close Sheet',  icon: ClipboardList, tone: 'sky' },
               { href: '/inventory',    label: 'Check Stock',         icon: Package,       tone: 'amber' },
-              { href: '/orders',       label: 'View Orders',         icon: ShoppingBag,   tone: 'emerald' },
               { href: '/menu',         label: 'Menu Pricing',        icon: UtensilsCrossed, tone: 'sky' },
             ] : isCustomer ? [
-              { href: '/subscriptions', label: 'My Meal Plans',      icon: UtensilsCrossed, tone: 'emerald' },
               { href: '/orders',        label: 'My Orders',          icon: ShoppingBag,     tone: 'sky' },
+              { href: '/subscriptions', label: 'My Meal Plans',      icon: UtensilsCrossed, tone: 'emerald' },
               { href: '/car-hire',      label: 'Book a Car',         icon: Car,             tone: 'amber' },
               { href: '/hostels',       label: 'Hostel Booking',     icon: Home,            tone: 'sky' },
             ] : [
@@ -943,6 +1100,13 @@ export default function DashboardPage() {
                 <PulseRow label="Subscriptions" value={fmtMoney(metrics.subsRevenue)} tone="sky" />
                 <PulseRow label="Car hire"      value={fmtMoney(metrics.carRevenueMonth)} tone="emerald" />
                 <PulseRow label="Hostels"       value={fmtMoney(metrics.hostelCollected)} tone="emerald" />
+                {onlineSummary && (
+                  <PulseRow
+                    label="Online (PayChangu)"
+                    value={fmtMoney(metrics.onlineRevenue)}
+                    tone="emerald"
+                  />
+                )}
                 <PulseRow label="Expenses"      value={`−${fmtMoney(metrics.expenseThisMonth)}`} tone="rose" />
               </div>
             </div>
@@ -982,7 +1146,6 @@ function KpiCard({
       <div className="flex items-start justify-between relative gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">{label}</div>
-          {/* Value: responsive font size, tabular-nums + break-words so long amounts never clip */}
           <div className="mt-1 text-lg sm:text-xl lg:text-2xl font-extrabold text-slate-900 tabular-nums leading-tight break-words">
             {prefix}{value}
           </div>
@@ -1030,7 +1193,6 @@ function MiniStat({ label, value, tone = 'slate' }: {
   return (
     <div className="rounded-lg bg-slate-50 px-2.5 py-2">
       <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold truncate">{label}</div>
-      {/* tabular-nums + break-words so money amounts don't clip on narrow tiles */}
       <div className={`text-[12px] sm:text-[13px] font-bold mt-0.5 tabular-nums break-words ${toneCls[tone]}`}>{value}</div>
     </div>
   );
@@ -1133,6 +1295,7 @@ function ActivityIcon({ kind }: { kind: string }) {
     : kind === 'Invoice' ? Receipt
     : kind === 'Booking' ? Car
     : kind === 'Issue' ? AlertTriangle
+    : kind === 'Report' ? BarChart3
     : ClipboardList;
   return <Icon className="h-3.5 w-3.5" />;
 }

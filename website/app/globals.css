@@ -87,3 +87,10 @@
 
 @utility animate-fade-up { animation: var(--animate-fade-up); }
 @utility animate-fade-in { animation: var(--animate-fade-in); }
+
+@media print {
+  @page { size: A4; margin: 16mm; }
+  body { background: white !important; }
+  header, footer, nav, .print\:hidden { display: none !important; }
+  #receipt { box-shadow: none !important; border: none !important; }
+}

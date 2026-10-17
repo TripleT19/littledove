@@ -8,6 +8,7 @@ use App\Models\CarBooking;
 use App\Models\DailySheet;
 use App\Models\Expense;
 use App\Models\HostelOccupancy;
+use App\Models\HostelPayment;
 use App\Models\Invoice;
 use App\Models\Order;
 use App\Models\Outlet;
@@ -21,7 +22,7 @@ use Maatwebsite\Excel\Facades\Excel;
 class ReportController extends Controller
 {
     /* ══════════════════════════════════════════════════════════════════
-       Report catalogue — used by /reports/meta
+       REPORT CATALOGUE
        ══════════════════════════════════════════════════════════════════ */
     public const REPORT_TYPES = [
         'summary'       => 'Executive Summary',
@@ -32,6 +33,8 @@ class ReportController extends Controller
         'hostels'       => 'Hostel Occupants & Payments',
         'fleet'         => 'Car Hire',
         'invoices'      => 'Invoices',
+        'online'        => 'Online Transactions',
+        'downloads'     => 'Report Downloads',
     ];
 
     /* ══════════════════════════════════════════════════════════════════
@@ -176,6 +179,180 @@ class ReportController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
+       ONLINE ACTIVITY — dashboard KPI feed
+       ─────────────────────────────────────────────────────────────────
+       Returns summaries + recent transactions for:
+         • Meal plan subscriptions (PayChangu)
+         • Hostel payments (PayChangu)
+         • Food orders (PayChangu)
+       Plus the 6 most recent report downloads.
+       ══════════════════════════════════════════════════════════════════ */
+    public function onlineActivity(Request $request)
+    {
+        $from = $request->filled('from') ? $request->date('from')->startOfDay() : null;
+        $to   = $request->filled('to')   ? $request->date('to')->endOfDay()     : null;
+
+        /* ── Online meal plans ──────────────────────────────── */
+        $subsQuery = Subscription::where('payment_gateway', 'paychangu')
+            ->where('payment_status', 'paid')
+            ->when($from, fn ($q) => $q->where('payment_confirmed_at', '>=', $from))
+            ->when($to,   fn ($q) => $q->where('payment_confirmed_at', '<=', $to));
+
+        $subsCount   = (clone $subsQuery)->count();
+        $subsRevenue = (float) (clone $subsQuery)->sum('amount_paid');
+
+        /* ── Online hostel payments ─────────────────────────── */
+        $hostelQuery = HostelPayment::where('source', 'paychangu')
+            ->when($from, fn ($q) => $q->whereDate('payment_date', '>=', $from->toDateString()))
+            ->when($to,   fn ($q) => $q->whereDate('payment_date', '<=', $to->toDateString()));
+
+        $hostelCount   = (clone $hostelQuery)->count();
+        $hostelRevenue = (float) (clone $hostelQuery)->sum('amount');
+
+        /* ── Online food orders ─────────────────────────────── */
+        $ordersQuery = Order::where('payment_gateway', 'paychangu')
+            ->where('payment_status', 'paid')
+            ->when($from, fn ($q) => $q->where('payment_confirmed_at', '>=', $from))
+            ->when($to,   fn ($q) => $q->where('payment_confirmed_at', '<=', $to));
+
+        $ordersCount   = (clone $ordersQuery)->count();
+        $ordersRevenue = (float) (clone $ordersQuery)->sum('total');
+
+        /* ── Recent online transactions (last 10) ───────────── */
+        $recent = collect();
+
+        Subscription::where('payment_gateway', 'paychangu')
+            ->where('payment_status', 'paid')
+            ->orderByDesc('payment_confirmed_at')
+            ->limit(5)
+            ->get()
+            ->each(function ($s) use ($recent) {
+                $recent->push([
+                    'type'      => 'Meal Plan',
+                    'customer'  => $s->subscriber_name,
+                    'reference' => $s->reference,
+                    'amount'    => (float) $s->amount_paid,
+                    'at'        => $s->payment_confirmed_at?->toIso8601String(),
+                    'currency'  => $s->payment_currency ?: 'MWK',
+                ]);
+            });
+
+        HostelPayment::with('occupancy.inquiry')
+            ->where('source', 'paychangu')
+            ->orderByDesc('payment_date')
+            ->limit(5)
+            ->get()
+            ->each(function ($p) use ($recent) {
+                $recent->push([
+                    'type'      => 'Hostel',
+                    'customer'  => $p->occupancy?->occupant_name,
+                    'reference' => $p->occupancy?->inquiry?->booking_code ?? $p->reference,
+                    'amount'    => (float) $p->amount,
+                    'at'        => $p->payment_date?->toIso8601String(),
+                    'currency'  => $p->occupancy?->inquiry?->payment_currency ?? 'MWK',
+                ]);
+            });
+
+        Order::where('payment_gateway', 'paychangu')
+            ->where('payment_status', 'paid')
+            ->orderByDesc('payment_confirmed_at')
+            ->limit(5)
+            ->get()
+            ->each(function ($o) use ($recent) {
+                $recent->push([
+                    'type'      => 'Food Order',
+                    'customer'  => $o->customer_name,
+                    'reference' => $o->order_no,
+                    'amount'    => (float) $o->total,
+                    'at'        => $o->payment_confirmed_at?->toIso8601String(),
+                    'currency'  => $o->payment_currency ?: 'MWK',
+                ]);
+            });
+
+        $recent = $recent->sortByDesc('at')->take(10)->values()->all();
+
+        /* ── Recent report downloads ────────────────────────── */
+        $recentDownloads = ReportDownload::with('user:id,full_name,role')
+            ->orderByDesc('created_at')
+            ->limit(6)
+            ->get()
+            ->map(fn ($d) => [
+                'id'         => $d->id,
+                'user'       => $d->user?->full_name ?? '—',
+                'role'       => $d->user?->role ?? '—',
+                'reports'    => collect($d->reports)
+                    ->map(fn ($k) => self::REPORT_TYPES[$k] ?? $k)->values()->all(),
+                'format'     => $d->format,
+                'file_name'  => $d->file_name,
+                'rows_count' => (int) $d->rows_count,
+                'created_at' => $d->created_at?->toIso8601String(),
+            ])
+            ->all();
+
+        return response()->json([
+            'summary' => [
+                'subscriptions' => ['count' => $subsCount,   'revenue' => $subsRevenue],
+                'hostel'        => ['count' => $hostelCount, 'revenue' => $hostelRevenue],
+                'orders'        => ['count' => $ordersCount, 'revenue' => $ordersRevenue],
+                'total'         => [
+                    'count'   => $subsCount + $hostelCount + $ordersCount,
+                    'revenue' => $subsRevenue + $hostelRevenue + $ordersRevenue,
+                ],
+            ],
+            'recent'           => $recent,
+            'recent_downloads' => $recentDownloads,
+        ]);
+    }
+
+    /* ══════════════════════════════════════════════════════════════════
+       NEW ORDERS — role-aware count for the dashboard alert
+       ─────────────────────────────────────────────────────────────────
+       Role scope:
+         chef / baker        → their outlet only
+         manager / coo / admin → all outlets
+         customer             → their own orders
+         driver               → returns 0 (not applicable)
+       Status filter:
+         "New" = paid, not yet claimed (status = 'paid')
+       ══════════════════════════════════════════════════════════════════ */
+    public function newOrders(Request $request)
+    {
+        $user = $request->user();
+
+        if ($user->role === 'driver') {
+            return response()->json(['count' => 0, 'items' => []]);
+        }
+
+        $query = Order::with(['outlet:id,name'])
+            ->whereIn('status', ['paid', 'pending'])
+            ->where('payment_status', Order::PAYMENT_PAID)
+            ->orderByDesc('created_at');
+
+        if (in_array($user->role, ['chef', 'baker'], true)) {
+            $query->where('outlet_id', $user->outlet_id);
+        } elseif ($user->role === 'customer') {
+            $query->where('user_id', $user->id);
+        }
+
+        $orders = $query->limit(20)->get();
+
+        return response()->json([
+            'count' => $orders->count(),
+            'items' => $orders->map(fn (Order $o) => [
+                'id'        => $o->id,
+                'order_no'  => $o->order_no,
+                'status'    => $o->status,
+                'total'     => (float) $o->total,
+                'currency'  => $o->payment_currency,
+                'customer'  => $o->customer_name,
+                'outlet'    => $o->outlet?->only(['id', 'name']),
+                'items'     => $o->items()->count(),
+                'created_at'=> $o->created_at?->toIso8601String(),
+            ])->values()->all(),
+        ]);
+    }
+
+    /* ══════════════════════════════════════════════════════════════════
        BUILD DISPATCHER
        ══════════════════════════════════════════════════════════════════ */
     private function buildData(array $filters, array $reportKeys): array
@@ -191,6 +368,8 @@ class ReportController extends Controller
                 'hostels'       => $this->hostelsReport($filters),
                 'fleet'         => $this->fleetReport($filters),
                 'invoices'      => $this->invoicesReport($filters),
+                'online'        => $this->onlineTransactionsReport($filters),
+                'downloads'     => $this->downloadsReport($filters),
                 default         => ['title' => 'Unknown', 'headers' => [], 'rows' => []],
             };
         }
@@ -199,13 +378,6 @@ class ReportController extends Controller
 
     /* ══════════════════════════════════════════════════════════════════
        EXECUTIVE SUMMARY
-       ─────────────────────────────────────────────────────────────────
-       Uses the same money math as the hostel page so numbers reconcile:
-         • Hostels "collected this month" → paid_this_month sums
-         • Hostels "prepaid applied" → money that was used to cover the
-            current month from future-dated payments
-         • Hostels "prepaid remaining" → true future-month prepaid
-       Every revenue stream is present.
        ══════════════════════════════════════════════════════════════════ */
     private function summaryReport(array $f): array
     {
@@ -227,7 +399,7 @@ class ReportController extends Controller
         $orderRevenue = (float) $orders->sum('total');
         $carRevenue   = (float) $carBookings->sum('total');
 
-        /* Hostels — real numbers, matching the page */
+        /* Hostels — real numbers, matching the hostel page */
         $hostelCollected = 0.0;
         $hostelPrepaid   = 0.0;
         foreach ($occupancies as $o) {
@@ -261,6 +433,27 @@ class ReportController extends Controller
             ? round(($netPosition / $totalCollected) * 100, 1)
             : 0;
 
+        /* ── Online vs manual split ─────────────────────────── */
+        $onlineSubs = (float) Subscription::where('payment_gateway', 'paychangu')
+            ->where('payment_status', 'paid')
+            ->when($f['from'], fn ($q) => $q->whereDate('payment_confirmed_at', '>=', $f['from']))
+            ->when($f['to'],   fn ($q) => $q->whereDate('payment_confirmed_at', '<=', $f['to']))
+            ->sum('amount_paid');
+
+        $onlineHostel = (float) HostelPayment::where('source', 'paychangu')
+            ->when($f['from'], fn ($q) => $q->where('payment_date', '>=', $f['from']))
+            ->when($f['to'],   fn ($q) => $q->where('payment_date', '<=', $f['to']))
+            ->sum('amount');
+
+        $onlineOrders = (float) Order::where('payment_gateway', 'paychangu')
+            ->where('payment_status', 'paid')
+            ->when($f['from'], fn ($q) => $q->whereDate('payment_confirmed_at', '>=', $f['from']))
+            ->when($f['to'],   fn ($q) => $q->whereDate('payment_confirmed_at', '<=', $f['to']))
+            ->sum('total');
+
+        $onlineTotal = $onlineSubs + $onlineHostel + $onlineOrders;
+        $manualTotal = max(0, $totalCollected - $onlineTotal);
+
         /* ── Rows ─────────────────────────────────────────────── */
         $rows = [];
 
@@ -271,6 +464,14 @@ class ReportController extends Controller
         $rows[] = ['  Hostels — Collected This Month',     $this->n($hostelCollected)];
         $rows[] = ['  Car Hire',                           $this->n($carRevenue)];
         $rows[] = ['TOTAL REVENUE COLLECTED',              $this->n($totalCollected)];
+        $rows[] = ['', ''];
+
+        $rows[] = ['ONLINE VS MANUAL', ''];
+        $rows[] = ['  Online — Meal Plans (PayChangu)',    $this->n($onlineSubs)];
+        $rows[] = ['  Online — Hostel Payments',           $this->n($onlineHostel)];
+        $rows[] = ['  Online — Food Orders',               $this->n($onlineOrders)];
+        $rows[] = ['  TOTAL ONLINE',                       $this->n($onlineTotal)];
+        $rows[] = ['  TOTAL MANUAL (cash / bank / voucher)', $this->n($manualTotal)];
         $rows[] = ['', ''];
 
         $rows[] = ['COST OF SALES', ''];
@@ -436,13 +637,13 @@ class ReportController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       SUBSCRIPTIONS
+       SUBSCRIPTIONS — with Gateway column
        ══════════════════════════════════════════════════════════════════ */
     private function subscriptionsReport(array $f): array
     {
         $rows = $this->subscriptionScope($f)
             ->map(fn ($s) => [
-                $s->user?->full_name ?? '—',
+                $s->subscriber_name ?? $s->user?->full_name ?? '—',
                 $s->outlet?->name ?? '—',
                 $this->titleCase($s->meal_type ?? ''),
                 (string) ($s->months ?? 0),
@@ -450,6 +651,7 @@ class ReportController extends Controller
                 $s->start_date?->format('Y-m-d') ?? '—',
                 $s->end_date?->format('Y-m-d') ?? '—',
                 $this->n((float) $s->amount_paid),
+                $s->payment_gateway === 'paychangu' ? 'Online (PayChangu)' : 'Manual',
                 $s->status,
             ])
             ->values()->all();
@@ -458,21 +660,14 @@ class ReportController extends Controller
             'title'   => 'Meal Plan Subscriptions',
             'headers' => [
                 'Subscriber', 'Outlet', 'Plan', 'Months',
-                'Rate / Month', 'Start', 'End', 'Paid', 'Status',
+                'Rate / Month', 'Start', 'End', 'Paid', 'Gateway', 'Status',
             ],
             'rows'    => $rows,
         ];
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       HOSTELS — per-occupant full payment details
-       ─────────────────────────────────────────────────────────────────
-       Uses the exact same math as the hostel page:
-         • paid_this_month    → sum of payments in the current month
-         • prepaid_total      → raw sum of future-month payments
-         • prepaid_applied    → prepaid portion used to cover current
-         • prepaid_remaining  → what's actually left for future
-         • balance_this_month → current-month charge MINUS paid MINUS prepaid_applied
+       HOSTELS
        ══════════════════════════════════════════════════════════════════ */
     private function hostelsReport(array $f): array
     {
@@ -502,7 +697,6 @@ class ReportController extends Controller
                 ->unique()
                 ->count();
 
-            /* Apply prepaid against current-month unpaid */
             $unpaidCurrent      = max(0, $charge - $paidThisMonth);
             $appliedFromPrepaid = min($prepaidTotal, $unpaidCurrent);
             $balanceThisMonth   = max(0, $unpaidCurrent - $appliedFromPrepaid);
@@ -590,7 +784,7 @@ class ReportController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       FLEET / CAR HIRE
+       FLEET
        ══════════════════════════════════════════════════════════════════ */
     private function fleetReport(array $f): array
     {
@@ -639,6 +833,114 @@ class ReportController extends Controller
         return [
             'title'   => 'Invoices',
             'headers' => ['Invoice #', 'Date', 'Bill To', 'Attention', 'Total', 'Paid', 'Balance', 'Status'],
+            'rows'    => $rows,
+        ];
+    }
+
+    /* ══════════════════════════════════════════════════════════════════
+       ONLINE TRANSACTIONS
+       ══════════════════════════════════════════════════════════════════ */
+    private function onlineTransactionsReport(array $f): array
+    {
+        $rows = [];
+
+        /* Online meal plans */
+        $onlineSubs = Subscription::with('outlet:id,name')
+            ->where('payment_gateway', 'paychangu')
+            ->where('payment_status', 'paid')
+            ->when($f['from'], fn ($q) => $q->whereDate('payment_confirmed_at', '>=', $f['from']))
+            ->when($f['to'],   fn ($q) => $q->whereDate('payment_confirmed_at', '<=', $f['to']))
+            ->when($f['outlet_id'], fn ($q) => $q->where('outlet_id', $f['outlet_id']))
+            ->orderByDesc('payment_confirmed_at')
+            ->get();
+
+        foreach ($onlineSubs as $s) {
+            $rows[] = [
+                'Meal Plan',
+                $s->payment_confirmed_at?->format('Y-m-d H:i') ?? '—',
+                $s->subscriber_name ?? '—',
+                $s->outlet?->name ?? '—',
+                $s->reference,
+                $s->payment_reference,
+                $this->n((float) $s->amount_paid),
+            ];
+        }
+
+        /* Online hostel payments */
+        $onlineHostel = HostelPayment::with(['occupancy.room.hostel', 'occupancy.inquiry'])
+            ->where('source', 'paychangu')
+            ->when($f['from'], fn ($q) => $q->where('payment_date', '>=', $f['from']))
+            ->when($f['to'],   fn ($q) => $q->where('payment_date', '<=', $f['to']))
+            ->orderByDesc('payment_date')
+            ->get();
+
+        foreach ($onlineHostel as $p) {
+            $rows[] = [
+                'Hostel',
+                $p->payment_date?->format('Y-m-d') ?? '—',
+                $p->occupancy?->occupant_name ?? '—',
+                $p->occupancy?->room?->hostel?->name ?? '—',
+                $p->occupancy?->inquiry?->booking_code ?? '—',
+                $p->reference,
+                $this->n((float) $p->amount),
+            ];
+        }
+
+        /* Online food orders */
+        $onlineOrders = Order::with('outlet:id,name')
+            ->where('payment_gateway', 'paychangu')
+            ->where('payment_status', 'paid')
+            ->when($f['from'], fn ($q) => $q->whereDate('payment_confirmed_at', '>=', $f['from']))
+            ->when($f['to'],   fn ($q) => $q->whereDate('payment_confirmed_at', '<=', $f['to']))
+            ->when($f['outlet_id'], fn ($q) => $q->where('outlet_id', $f['outlet_id']))
+            ->orderByDesc('payment_confirmed_at')
+            ->get();
+
+        foreach ($onlineOrders as $o) {
+            $rows[] = [
+                'Food Order',
+                $o->payment_confirmed_at?->format('Y-m-d H:i') ?? '—',
+                $o->customer_name,
+                $o->outlet?->name ?? '—',
+                $o->order_no,
+                $o->payment_reference,
+                $this->n((float) $o->total),
+            ];
+        }
+
+        usort($rows, fn ($a, $b) => strcmp($b[1], $a[1]));
+
+        return [
+            'title'   => 'Online Transactions',
+            'headers' => ['Type', 'Date', 'Customer', 'Source', 'Reference', 'Gateway Ref', 'Amount'],
+            'rows'    => $rows,
+        ];
+    }
+
+    /* ══════════════════════════════════════════════════════════════════
+       DOWNLOAD ACTIVITY
+       ══════════════════════════════════════════════════════════════════ */
+    private function downloadsReport(array $f): array
+    {
+        $rows = ReportDownload::with('user:id,full_name,role')
+            ->when($f['from'], fn ($q) => $q->whereDate('created_at', '>=', $f['from']))
+            ->when($f['to'],   fn ($q) => $q->whereDate('created_at', '<=', $f['to']))
+            ->orderByDesc('created_at')
+            ->limit(500)
+            ->get()
+            ->map(fn ($d) => [
+                $d->created_at?->format('Y-m-d H:i') ?? '—',
+                $d->user?->full_name ?? '—',
+                $d->user?->role ?? '—',
+                collect($d->reports)->map(fn ($k) => self::REPORT_TYPES[$k] ?? $k)->join(', '),
+                strtoupper((string) $d->format),
+                (string) $d->rows_count,
+                (string) $d->file_size,
+            ])->all();
+
+        return [
+            'title'   => 'Report Download Activity',
+            'headers' => ['Date', 'User', 'Role', 'Reports', 'Format', 'Rows', 'Bytes'],
             'rows'    => $rows,
         ];
     }

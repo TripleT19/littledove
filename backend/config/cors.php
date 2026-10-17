@@ -21,6 +21,8 @@ return [
         // Next.js frontend on GitHub Codespaces
         'https://upgraded-halibut-97q9gq9rr9rjc7gpg-3000.app.github.dev',
         'https://upgraded-halibut-97q9gq9rr9rjc7gpg-3001.app.github.dev',
+        'https://fuzzy-orbit-69xgw469vr7jhwx7-3001.app.github.dev',
+        'https://fuzzy-orbit-69xgw469vr7jhwx7-3000.app.github.dev',
 
         // Local frontend development
         'http://localhost:3000',

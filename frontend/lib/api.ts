@@ -32,3 +32,4 @@ export const getErr = (e: any, fallback = 'Something went wrong') =>
     ? Object.values(e.response.data.errors).flat().join(' ')
     : null) ||
   fallback;
+  

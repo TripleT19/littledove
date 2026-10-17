@@ -9,7 +9,7 @@ class HostelPayment extends Model
     protected $fillable = [
         'occupancy_id', 'amount', 'period_month',
         'payment_date', 'payment_method', 'reference',
-        'notes', 'recorded_by',
+        'notes', 'recorded_by', 'source',
     ];
 
     protected $casts = [

@@ -9,6 +9,7 @@ class HostelOccupancy extends Model
 {
     protected $fillable = [
         'user_id',
+        'inquiry_id',
         'occupant_name',
         'occupant_email',
         'room_id',
@@ -28,7 +29,48 @@ class HostelOccupancy extends Model
         'amount_per_bed_per_month' => 'decimal:2',
     ];
 
-    /* ── Relations ─────────────────────────────────────────────── */
+    /* ══════════════════════════════════════════════════════════════
+       BOOT — auto-sync the room's `occupied` counter
+       ─────────────────────────────────────────────────────────────
+       Every create / update / delete of an occupancy triggers a
+       recount of active occupancies on that room and writes the
+       result to `rooms.occupied`. This is the single source of
+       truth and eliminates drift.
+       ══════════════════════════════════════════════════════════════ */
+
+    protected static function booted(): void
+    {
+        static::saved(function (HostelOccupancy $occ) {
+            $occ->syncRoomCounters();
+        });
+
+        static::deleted(function (HostelOccupancy $occ) {
+            $occ->syncRoomCounters();
+        });
+
+        /* If the room_id changed (occupant moved rooms), resync
+           both the old room and the new one. */
+        static::updated(function (HostelOccupancy $occ) {
+            if ($occ->wasChanged('room_id')) {
+                $oldRoomId = $occ->getOriginal('room_id');
+                if ($oldRoomId) {
+                    Room::find($oldRoomId)?->syncOccupancyCounter();
+                }
+                $occ->syncRoomCounters();
+            }
+        });
+    }
+
+    /** Resync the linked room's counters (self's room). */
+    public function syncRoomCounters(): void
+    {
+        $this->room?->syncOccupancyCounter();
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       RELATIONS
+       ══════════════════════════════════════════════════════════════ */
+
     public function user()
     {
         return $this->belongsTo(User::class);
@@ -39,6 +81,11 @@ class HostelOccupancy extends Model
         return $this->belongsTo(Room::class);
     }
 
+    public function inquiry()
+    {
+        return $this->belongsTo(Inquiry::class);
+    }
+
     public function payments()
     {
         return $this->hasMany(HostelPayment::class, 'occupancy_id')
@@ -46,7 +93,33 @@ class HostelOccupancy extends Model
             ->orderBy('payment_date');
     }
 
-    /* ── Accessors ─────────────────────────────────────────────── */
+    /* ══════════════════════════════════════════════════════════════
+       ACCESSORS
+       ══════════════════════════════════════════════════════════════ */
+
+    /** Display name — falls back to linked user for older records. */
+    public function getDisplayNameAttribute(): string
+    {
+        return $this->occupant_name
+            ?: $this->user?->full_name
+            ?: 'Occupant';
+    }
+
+    /** Display email — falls back to linked user. */
+    public function getDisplayEmailAttribute(): ?string
+    {
+        return $this->occupant_email ?: $this->user?->email;
+    }
+
+    /** Initials for avatar display. */
+    public function getInitialsAttribute(): string
+    {
+        return collect(explode(' ', $this->display_name))
+            ->filter()
+            ->take(2)
+            ->map(fn ($p) => mb_substr($p, 0, 1))
+            ->implode('');
+    }
 
     /** Lifetime amount paid. */
     public function getTotalPaidAttribute(): float
@@ -60,12 +133,14 @@ class HostelOccupancy extends Model
         $raw = $this->payment_start_date ?? $this->check_in;
         if (!$raw) return null;
 
-        return $raw instanceof Carbon ? $raw->copy()->startOfMonth() : Carbon::parse($raw)->startOfMonth();
+        return $raw instanceof Carbon
+            ? $raw->copy()->startOfMonth()
+            : Carbon::parse($raw)->startOfMonth();
     }
 
     /**
-     * Month-by-month ledger from payment start through the current month,
-     * plus any future months that already have a payment (prepaid).
+     * Month-by-month ledger from payment start through the current
+     * month, plus any future months that already have a payment.
      */
     public function getMonthlyBreakdownAttribute(): array
     {
@@ -75,12 +150,10 @@ class HostelOccupancy extends Model
 
         $now = Carbon::now()->startOfMonth();
 
-        /* Group payments by their (normalized) month for O(1) lookup. */
         $paidByMonth = $this->payments->groupBy(function ($p) {
             return Carbon::parse($p->period_month)->startOfMonth()->toDateString();
         });
 
-        /* How far to walk — at least this month, further if prepaid exists. */
         $lastPaid = $this->payments
             ->map(fn ($p) => Carbon::parse($p->period_month)->startOfMonth())
             ->filter()

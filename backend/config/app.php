@@ -2,7 +2,8 @@
 
 return [
 
-    'frontend_url' => env('FRONTEND_URL', env('APP_URL', 'http://localhost:3000')),
+   'frontend_url' => env('FRONTEND_URL', 'http://localhost:3000'),
+    'website_url'  => env('WEBSITE_URL', 'http://localhost:3001'),
     /*
     |--------------------------------------------------------------------------
     | Application Name

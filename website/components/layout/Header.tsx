@@ -5,29 +5,41 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import {
-  Menu, X, Phone, MessageCircle, KeyRound, ChevronRight, Home,
-  Store, BedDouble, UtensilsCrossed, Info, Mail,
+  Menu, X, Phone, MessageCircle, ChevronRight, Home, Store,
+  BedDouble, UtensilsCrossed, Info, Mail, ShoppingBag, Briefcase,
 } from 'lucide-react';
 import { cn, cleanPhone } from '@/lib/utils';
-import { SITE, WHATSAPP_LINK } from '@/lib/config';
+import { SITE } from '@/lib/config';
+import { useSiteSettings } from '@/lib/site-settings';
+import { TrackStatusMenu } from '@/components/layout/TrackStatusMenu';
 
 /* ══════════════════════════════════════════════════════════════
    NAV
    ══════════════════════════════════════════════════════════════ */
+
 const NAV = [
-  { href: '/',            label: 'Home',                 icon: Home },
-  { href: '/restaurants', label: 'Restaurants & Cafés',  icon: Store },
-  { href: '/hostels',     label: 'Hostels',              icon: BedDouble },
-  { href: '/meal-plans',  label: 'Meal Plans',           icon: UtensilsCrossed },
-  { href: '/about',       label: 'About',                icon: Info },
-  { href: '/contact',     label: 'Contact',              icon: Mail },
+  { href: '/',            label: 'Home',                icon: Home },
+  { href: '/restaurants', label: 'Restaurants & Cafés', icon: Store },
+  { href: '/hostels',     label: 'Hostels',             icon: BedDouble },
+  { href: '/meal-plans',  label: 'Meal Plans',          icon: UtensilsCrossed },
+  { href: '/careers',     label: 'Careers',             icon: Briefcase },
+  { href: '/about',       label: 'About',               icon: Info },
+  { href: '/contact',     label: 'Contact',             icon: Mail },
+];
+
+const TRACK_ITEMS = [
+  { href: '/order-status',     label: 'Food order',     icon: ShoppingBag },
+  { href: '/meal-plan-status', label: 'Meal plan',      icon: UtensilsCrossed },
+  { href: '/booking-status',   label: 'Hostel booking', icon: BedDouble },
 ];
 
 /* ══════════════════════════════════════════════════════════════
    HEADER
    ══════════════════════════════════════════════════════════════ */
+
 export function Header() {
   const pathname = usePathname();
+  const { settings, whatsappLink } = useSiteSettings();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
@@ -45,46 +57,83 @@ export function Header() {
     return () => { document.body.style.overflow = ''; };
   }, [open]);
 
+  /* ── Split company name into two lines for the logo block ── */
+  const fullName  = settings.company_name || SITE.name;
+  const nameParts = fullName.split(' ').filter(Boolean);
+  const firstWord = nameParts[0] || 'Little Dove';
+  const restWord  =
+    nameParts.slice(1).join(' ') ||
+    settings.company_tagline ||
+    SITE.tagline ||
+    'Investments';
+
+  const hasPhone     = !!settings.contact_phone;
+  const hasEmail     = !!settings.contact_email;
+  const hasWhatsApp  = !!settings.whatsapp_number;
+
   return (
     <>
-      {/* ── TOP STRIP ──────────────────────────────────────── */}
-      <div className="hidden md:block bg-gradient-to-r from-sky-600 via-sky-700 to-emerald-600 text-white text-[12px]">
-        <div className="container-x flex items-center justify-between py-2">
-          <div className="flex items-center gap-3">
-            <a
-              href={`tel:${cleanPhone(SITE.phone)}`}
-              className="flex items-center gap-1.5 hover:opacity-90 transition"
-            >
-              <Phone className="h-3.5 w-3.5" />
-              {SITE.phone}
-            </a>
-            <span className="opacity-40">·</span>
-            <span className="opacity-90">{SITE.email}</span>
-          </div>
+      {/* ── TOP STRIP ────────────────────────────────────── */}
+      {(hasPhone || hasEmail || hasWhatsApp) && (
+        <div className="hidden md:block bg-gradient-to-r from-sky-600 via-sky-700 to-emerald-600 text-white text-[12px]">
+          <div className="container-x flex items-center justify-between py-2">
+            <div className="flex items-center gap-3">
+              {hasPhone && (
+                <a
+                  href={`tel:${cleanPhone(settings.contact_phone)}`}
+                  className="flex items-center gap-1.5 hover:opacity-90 transition"
+                >
+                  <Phone className="h-3.5 w-3.5" />
+                  {settings.contact_phone}
+                </a>
+              )}
+              {hasPhone && hasEmail && <span className="opacity-40">·</span>}
+              {hasEmail && (
+                <a
+                  href={`mailto:${settings.contact_email}`}
+                  className="opacity-90 hover:opacity-100 transition"
+                >
+                  {settings.contact_email}
+                </a>
+              )}
+            </div>
 
-          <div className="flex items-center gap-4">
-            <Link
-              href="/booking-status"
-              className="flex items-center gap-1.5 hover:opacity-90 transition font-semibold"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              My Booking
-            </Link>
-            <span className="opacity-40">·</span>
-            <a
-              href={WHATSAPP_LINK()}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 hover:opacity-90 transition font-semibold"
-            >
-              <MessageCircle className="h-3.5 w-3.5" />
-              WhatsApp
-            </a>
+            <div className="flex items-center gap-4">
+              <Link
+                href="/order-status"
+                className="flex items-center gap-1.5 hover:opacity-90 transition font-semibold"
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                Track order
+              </Link>
+              <span className="opacity-40">·</span>
+              <Link
+                href="/booking-status"
+                className="flex items-center gap-1.5 hover:opacity-90 transition font-semibold"
+              >
+                <BedDouble className="h-3.5 w-3.5" />
+                My booking
+              </Link>
+              {hasWhatsApp && (
+                <>
+                  <span className="opacity-40">·</span>
+                  <a
+                    href={whatsappLink()}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1.5 hover:opacity-90 transition font-semibold"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    WhatsApp
+                  </a>
+                </>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* ── MAIN HEADER ────────────────────────────────────── */}
+      {/* ── MAIN HEADER ──────────────────────────────────── */}
       <header
         className={cn(
           'sticky top-0 z-40 transition-all duration-300',
@@ -98,12 +147,12 @@ export function Header() {
           <Link
             href="/"
             className="flex items-center gap-3 min-w-0 group"
-            aria-label={`${SITE.name} — Home`}
+            aria-label={`${settings.company_name} — Home`}
           >
             <div className="relative h-10 w-10 shrink-0 transition-transform group-hover:scale-105">
               <Image
                 src="/logo.png"
-                alt={SITE.name}
+                alt={settings.company_name}
                 fill
                 priority
                 sizes="40px"
@@ -112,10 +161,10 @@ export function Header() {
             </div>
             <div className="min-w-0">
               <div className="text-[15px] font-extrabold text-slate-900 leading-none truncate">
-                Little Dove
+                {firstWord}
               </div>
-              <div className="text-[10px] uppercase tracking-[0.18em] text-slate-500 font-semibold mt-0.5">
-                Investments
+              <div className="text-[10px] uppercase tracking-[0.18em] text-slate-500 font-semibold mt-0.5 truncate">
+                {restWord}
               </div>
             </div>
           </Link>
@@ -145,6 +194,8 @@ export function Header() {
                 </Link>
               );
             })}
+
+            <TrackStatusMenu />
           </nav>
 
           {/* Right cluster */}
@@ -168,7 +219,7 @@ export function Header() {
         </div>
       </header>
 
-      {/* ── MOBILE DRAWER ──────────────────────────────────── */}
+      {/* ── MOBILE DRAWER ─────────────────────────────────── */}
       {open && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
           <div
@@ -180,15 +231,11 @@ export function Header() {
           <div className="relative h-full w-[86%] max-w-[340px] bg-white shadow-2xl flex flex-col animate-slide-in-left">
             {/* Drawer header */}
             <div className="flex items-center justify-between h-16 px-4 border-b border-slate-100">
-              <Link
-                href="/"
-                className="flex items-center gap-2.5"
-                onClick={() => setOpen(false)}
-              >
+              <Link href="/" className="flex items-center gap-2.5" onClick={() => setOpen(false)}>
                 <div className="relative h-9 w-9">
                   <Image
                     src="/logo.png"
-                    alt={SITE.name}
+                    alt={settings.company_name}
                     fill
                     sizes="36px"
                     className="object-contain"
@@ -196,10 +243,10 @@ export function Header() {
                 </div>
                 <div className="leading-tight">
                   <div className="text-[13px] font-extrabold text-slate-900">
-                    Little Dove
+                    {firstWord}
                   </div>
                   <div className="text-[9px] uppercase tracking-[0.18em] text-slate-400 font-semibold">
-                    Investments
+                    {restWord}
                   </div>
                 </div>
               </Link>
@@ -233,34 +280,33 @@ export function Header() {
                         : 'text-slate-700 hover:bg-slate-100',
                     )}
                   >
-                    <Icon
-                      className={cn(
-                        'h-4 w-4 shrink-0',
-                        active ? 'text-white' : 'text-slate-400',
-                      )}
-                    />
+                    <Icon className={cn('h-4 w-4 shrink-0', active ? 'text-white' : 'text-slate-400')} />
                     <span className="flex-1">{item.label}</span>
-                    <ChevronRight
-                      className={cn(
-                        'h-4 w-4 shrink-0',
-                        active ? 'text-white/70' : 'text-slate-300',
-                      )}
-                    />
+                    <ChevronRight className={cn('h-4 w-4 shrink-0', active ? 'text-white/70' : 'text-slate-300')} />
                   </Link>
                 );
               })}
 
-              {/* Extra links */}
-              <div className="pt-3 mt-2 border-t border-slate-100 space-y-1">
-                <Link
-                  href="/booking-status"
-                  onClick={() => setOpen(false)}
-                  className="flex items-center gap-3 rounded-xl px-4 py-3 text-[14px] font-semibold text-slate-700 hover:bg-slate-100 transition"
-                >
-                  <KeyRound className="h-4 w-4 text-sky-500" />
-                  <span className="flex-1">Check My Booking</span>
-                  <ChevronRight className="h-4 w-4 text-slate-300" />
-                </Link>
+              {/* Track section */}
+              <div className="pt-3 mt-2 border-t border-slate-100">
+                <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                  Track your status
+                </div>
+                {TRACK_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setOpen(false)}
+                      className="flex items-center gap-3 rounded-xl px-4 py-3 text-[14px] font-semibold text-slate-700 hover:bg-slate-100 transition"
+                    >
+                      <Icon className="h-4 w-4 text-sky-500" />
+                      <span className="flex-1">{item.label}</span>
+                      <ChevronRight className="h-4 w-4 text-slate-300" />
+                    </Link>
+                  );
+                })}
               </div>
             </nav>
 
@@ -275,29 +321,33 @@ export function Header() {
               </Link>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
-                <a
-                  href={`tel:${cleanPhone(SITE.phone)}`}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-white border border-slate-200 px-3 py-2.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-100 transition"
-                >
-                  <Phone className="h-3.5 w-3.5 text-sky-600" />
-                  Call
-                </a>
-                <a
-                  href={WHATSAPP_LINK()}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 text-white px-3 py-2.5 text-[12px] font-semibold hover:bg-emerald-600 transition"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  WhatsApp
-                </a>
+                {hasPhone && (
+                  <a
+                    href={`tel:${cleanPhone(settings.contact_phone)}`}
+                    className="flex items-center justify-center gap-2 rounded-xl bg-white border border-slate-200 px-3 py-2.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-100 transition"
+                  >
+                    <Phone className="h-3.5 w-3.5 text-sky-600" />
+                    Call
+                  </a>
+                )}
+                {hasWhatsApp && (
+                  <a
+                    href={whatsappLink()}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 text-white px-3 py-2.5 text-[12px] font-semibold hover:bg-emerald-600 transition"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    WhatsApp
+                  </a>
+                )}
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Slide-in animation */}
+      {/* Animations */}
       <style jsx global>{`
         @keyframes slideInLeft {
           from { transform: translateX(-100%); }

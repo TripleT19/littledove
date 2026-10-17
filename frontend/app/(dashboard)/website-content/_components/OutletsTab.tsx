@@ -6,9 +6,15 @@ import { Modal } from '@/components/Modal';
 import { toast } from 'sonner';
 import {
   Loader2, Pencil, Upload, Trash2, Store, Clock, Plus, X,
+  Bike, Package, MapPin, CheckCircle2, XCircle, Pencil as PencilIcon,
 } from 'lucide-react';
+import { fmtMoney, cn } from '@/lib/utils';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+/* ══════════════════════════════════════════════════════════════
+   OUTLETS TAB
+   ══════════════════════════════════════════════════════════════ */
 
 export function OutletsTab({ outlets, onReload }: { outlets: any[]; onReload: () => void }) {
   const [editing, setEditing] = useState<any | null>(null);
@@ -58,6 +64,22 @@ export function OutletsTab({ outlets, onReload }: { outlets: any[]; onReload: ()
                       No hours set
                     </span>
                   )}
+                  {/* Delivery status badge */}
+                  {o.delivery_enabled ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100 px-2 py-0.5 text-[10px] font-bold">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Delivery · {o.delivery_locations?.filter((l: any) => l.is_active).length ?? 0} loc
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 text-slate-500 px-2 py-0.5 text-[10px] font-bold">
+                      <XCircle className="h-3 w-3" /> Delivery off
+                    </span>
+                  )}
+                  {o.takeaway_box_fee > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 text-amber-700 ring-1 ring-amber-100 px-2 py-0.5 text-[10px] font-bold">
+                      <Package className="h-3 w-3" /> Box +{fmtMoney(o.takeaway_box_fee)}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -70,6 +92,10 @@ export function OutletsTab({ outlets, onReload }: { outlets: any[]; onReload: ()
   );
 }
 
+/* ══════════════════════════════════════════════════════════════
+   EDIT MODAL — includes Delivery & Packaging
+   ══════════════════════════════════════════════════════════════ */
+
 function OutletEditModal({
   outlet, onClose, onSaved,
 }: { outlet: any | null; onClose: () => void; onSaved: () => void }) {
@@ -77,14 +103,39 @@ function OutletEditModal({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<'hero' | 'gallery' | null>(null);
 
+  /* Delivery locations local state (synced from form when modal opens) */
+  const [locations, setLocations] = useState<any[]>([]);
+  const [newLocName, setNewLocName] = useState('');
+  const [newLocFee, setNewLocFee] = useState<number | ''>('');
+  const [locBusy, setLocBusy] = useState(false);
+
+  /* Inline editing of a location */
+  const [editingLocId, setEditingLocId] = useState<number | null>(null);
+  const [editLocName, setEditLocName] = useState('');
+  const [editLocFee, setEditLocFee] = useState<number | ''>('');
+
+  /* Reset state when a new outlet is opened */
   if (outlet && form?.id !== outlet.id) {
     const hours = outlet.opening_hours?.length
       ? outlet.opening_hours
       : DAYS.map((day) => ({ day, open: '08:00', close: '20:00', closed: false }));
-    setForm({ ...outlet, opening_hours: hours });
+
+    setForm({
+      ...outlet,
+      opening_hours: hours,
+      delivery_enabled: outlet.delivery_enabled ?? false,
+      takeaway_box_fee: outlet.takeaway_box_fee ?? 0,
+      allow_own_container: outlet.allow_own_container ?? true,
+    });
+    setLocations(outlet.delivery_locations ?? []);
+    setNewLocName('');
+    setNewLocFee('');
+    setEditingLocId(null);
   }
+
   if (!outlet || !form) return null;
 
+  /* ── Save main form (includes delivery flags) ────────── */
   const save = async () => {
     setSaving(true);
     try {
@@ -101,13 +152,103 @@ function OutletEditModal({
         meta_title:       form.meta_title,
         meta_description: form.meta_description,
         is_published:     form.is_published,
+        delivery_enabled: form.delivery_enabled,
+        takeaway_box_fee: Number(form.takeaway_box_fee) || 0,
+        allow_own_container: form.allow_own_container,
       });
       toast.success('Saved');
       onSaved();
-    } catch (e) { toast.error(getErr(e)); }
-    finally { setSaving(false); }
+    } catch (e) {
+      toast.error(getErr(e, 'Failed to save'));
+    } finally {
+      setSaving(false);
+    }
   };
 
+  /* ── Delivery location CRUD ──────────────────────────── */
+  const addLocation = async () => {
+    if (!newLocName.trim() || newLocFee === '') return;
+    setLocBusy(true);
+    try {
+      const { data } = await api.post(
+        `/website-content/outlets/${form.id}/delivery-locations`,
+        { name: newLocName.trim(), fee: Number(newLocFee) },
+      );
+      setLocations((prev) => [...prev, data]);
+      setNewLocName('');
+      setNewLocFee('');
+      toast.success('Location added');
+    } catch (e) {
+      toast.error(getErr(e, 'Failed to add location'));
+    } finally {
+      setLocBusy(false);
+    }
+  };
+
+  const startEditLoc = (loc: any) => {
+    setEditingLocId(loc.id);
+    setEditLocName(loc.name);
+    setEditLocFee(loc.fee);
+  };
+
+  const cancelEditLoc = () => {
+    setEditingLocId(null);
+    setEditLocName('');
+    setEditLocFee('');
+  };
+
+  const saveEditLoc = async (locId: number) => {
+    if (!editLocName.trim() || editLocFee === '') return;
+    setLocBusy(true);
+    try {
+      const { data } = await api.patch(
+        `/website-content/delivery-locations/${locId}`,
+        { name: editLocName.trim(), fee: Number(editLocFee) },
+      );
+      setLocations((prev) =>
+        prev.map((l) => (l.id === locId ? { ...l, ...data } : l)),
+      );
+      cancelEditLoc();
+      toast.success('Location updated');
+    } catch (e) {
+      toast.error(getErr(e, 'Failed to update location'));
+    } finally {
+      setLocBusy(false);
+    }
+  };
+
+  const toggleLocActive = async (loc: any) => {
+    setLocBusy(true);
+    try {
+      const { data } = await api.patch(
+        `/website-content/delivery-locations/${loc.id}`,
+        { is_active: !loc.is_active },
+      );
+      setLocations((prev) =>
+        prev.map((l) => (l.id === loc.id ? { ...l, ...data } : l)),
+      );
+    } catch (e) {
+      toast.error(getErr(e, 'Failed to update'));
+    } finally {
+      setLocBusy(false);
+    }
+  };
+
+  const deleteLocation = async (locId: number) => {
+    if (!confirm('Remove this delivery location?')) return;
+    setLocBusy(true);
+    try {
+      await api.delete(`/website-content/delivery-locations/${locId}`);
+      setLocations((prev) => prev.filter((l) => l.id !== locId));
+      toast.success('Location removed');
+    } catch (e) {
+      toast.error(getErr(e, 'Failed to remove location'));
+    } finally {
+      setLocBusy(false);
+    }
+  };
+
+  /* ── Image handlers (unchanged) ──────────────────────── */
   const uploadHero = async (file: File) => {
     setUploading('hero');
     try {
@@ -120,8 +261,11 @@ function OutletEditModal({
       setForm({ ...form, hero_image: data.url });
       toast.success('Cover updated');
       onSaved();
-    } catch (e) { toast.error(getErr(e)); }
-    finally { setUploading(null); }
+    } catch (e) {
+      toast.error(getErr(e));
+    } finally {
+      setUploading(null);
+    }
   };
 
   const uploadGallery = async (file: File) => {
@@ -136,8 +280,11 @@ function OutletEditModal({
       setForm({ ...form, gallery: data.gallery });
       toast.success('Image added');
       onSaved();
-    } catch (e) { toast.error(getErr(e)); }
-    finally { setUploading(null); }
+    } catch (e) {
+      toast.error(getErr(e));
+    } finally {
+      setUploading(null);
+    }
   };
 
   const deleteGallery = async (url: string) => {
@@ -147,7 +294,9 @@ function OutletEditModal({
       setForm({ ...form, gallery: data.gallery });
       toast.success('Deleted');
       onSaved();
-    } catch (e) { toast.error(getErr(e)); }
+    } catch (e) {
+      toast.error(getErr(e));
+    }
   };
 
   const updateDay = (idx: number, patch: any) => {
@@ -160,9 +309,11 @@ function OutletEditModal({
     <Modal open={!!outlet} onClose={onClose} title={`Edit — ${outlet.name}`} maxWidth="max-w-3xl">
       <div className="space-y-6 max-h-[70vh] overflow-y-auto pr-1">
 
-        {/* Cover */}
+        {/* ── Cover photo (unchanged) ─────────────────── */}
         <div>
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Cover photo</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+            Cover photo
+          </div>
           <div className="flex items-start gap-3">
             <div className="relative h-28 w-40 rounded-xl overflow-hidden bg-slate-100 ring-1 ring-slate-200 shrink-0">
               {form.hero_image ? (
@@ -182,7 +333,7 @@ function OutletEditModal({
           </div>
         </div>
 
-        {/* Basic */}
+        {/* ── Basic info (unchanged) ───────────────────── */}
         <div className="space-y-3">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Basic info</div>
 
@@ -215,7 +366,164 @@ function OutletEditModal({
           </div>
         </div>
 
-        {/* Opening hours */}
+        {/* ══════════════════════════════════════════════════
+           DELIVERY & PACKAGING
+           ══════════════════════════════════════════════════ */}
+        <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-100 text-emerald-700">
+              <Bike className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-[13px] font-bold text-slate-900">Delivery &amp; packaging</div>
+              <div className="text-[10.5px] text-slate-500">
+                Shown on the public checkout page
+              </div>
+            </div>
+          </div>
+
+          {/* Packaging fee + own container */}
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="label">Takeaway box fee (MWK)</label>
+              <input
+                type="number"
+                min={0}
+                step={50}
+                className="input tabular-nums"
+                value={form.takeaway_box_fee ?? 0}
+                onChange={(e) => setForm({ ...form, takeaway_box_fee: Number(e.target.value) || 0 })}
+              />
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300"
+                  checked={!!form.allow_own_container}
+                  onChange={(e) => setForm({ ...form, allow_own_container: e.target.checked })}
+                />
+                <span className="text-[12px] font-semibold text-slate-700">
+                  Allow own container
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {/* Delivery on/off */}
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded border-slate-300"
+              checked={!!form.delivery_enabled}
+              onChange={(e) => setForm({ ...form, delivery_enabled: e.target.checked })}
+            />
+            <span className="text-[12px] font-semibold text-slate-700">
+              Enable delivery for this outlet
+            </span>
+          </label>
+
+          {/* Locations — only when delivery is enabled */}
+          {form.delivery_enabled && (
+            <div className="pt-3 border-t border-slate-200">
+              <div className="flex items-center gap-2 mb-2">
+                <MapPin className="h-3.5 w-3.5 text-slate-500" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Delivery locations
+                </span>
+              </div>
+
+              {locations.length === 0 ? (
+                <div className="text-[12px] text-slate-500 italic py-2">
+                  No locations yet — add at least one for customers to choose.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white overflow-hidden mb-3">
+                  {locations.map((loc) => (
+                    <div key={loc.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                      {editingLocId === loc.id ? (
+                        <>
+                          <div className="flex-1 grid sm:grid-cols-[1fr_120px] gap-2">
+                            <input
+                              className="input !py-1.5 !text-[12px]"
+                              value={editLocName}
+                              onChange={(e) => setEditLocName(e.target.value)}
+                            />
+                            <input
+                              type="number" min={0} step={50}
+                              className="input !py-1.5 !text-[12px] tabular-nums"
+                              value={editLocFee}
+                              onChange={(e) => setEditLocFee(e.target.value === '' ? '' : Number(e.target.value))}
+                            />
+                          </div>
+                          <button onClick={() => saveEditLoc(loc.id)} disabled={locBusy}
+                            className="btn-primary btn-sm">Save</button>
+                          <button onClick={cancelEditLoc} className="btn-ghost btn-sm">Cancel</button>
+                        </>
+                      ) : (
+                        <>
+                          <div className="min-w-0 flex-1">
+                            <div className={cn(
+                              'text-[12.5px] font-bold truncate',
+                              loc.is_active ? 'text-slate-800' : 'text-slate-400 line-through',
+                            )}>
+                              {loc.name}
+                            </div>
+                            <div className="text-[10.5px] text-slate-500 tabular-nums">
+                              {fmtMoney(loc.fee)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button onClick={() => startEditLoc(loc)} className="grid h-7 w-7 place-items-center rounded text-slate-500 hover:bg-slate-100">
+                              <PencilIcon className="h-3.5 w-3.5" />
+                            </button>
+                            <button onClick={() => toggleLocActive(loc)} disabled={locBusy}
+                              className={cn(
+                                'text-[10px] font-bold px-1.5 py-0.5 rounded border',
+                                loc.is_active
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border-slate-200 bg-white text-slate-500',
+                              )}>
+                              {loc.is_active ? 'Active' : 'Hidden'}
+                            </button>
+                            <button onClick={() => deleteLocation(loc.id)} disabled={locBusy}
+                              className="grid h-7 w-7 place-items-center rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600">
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Add new location */}
+              <div className="grid sm:grid-cols-[1fr_110px_auto] gap-2">
+                <input
+                  className="input !py-1.5 !text-[12px]"
+                  placeholder="e.g. Main campus"
+                  value={newLocName}
+                  onChange={(e) => setNewLocName(e.target.value)}
+                />
+                <input
+                  type="number" min={0} step={50}
+                  className="input !py-1.5 !text-[12px] tabular-nums"
+                  placeholder="Fee"
+                  value={newLocFee}
+                  onChange={(e) => setNewLocFee(e.target.value === '' ? '' : Number(e.target.value))}
+                />
+                <button onClick={addLocation} disabled={locBusy || !newLocName.trim() || newLocFee === ''}
+                  className="btn-primary btn-sm">
+                  {locBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                  Add
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── Opening hours (unchanged) ────────────────── */}
         <div>
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
             <Clock className="inline h-3 w-3 mr-1" /> Opening hours
@@ -244,7 +552,7 @@ function OutletEditModal({
           </div>
         </div>
 
-        {/* Features */}
+        {/* ── Features (unchanged) ──────────────────────── */}
         <ListEditor
           title="Features"
           hint="What makes this outlet special — e.g. Outdoor seating, Dine-in, Takeaway"
@@ -253,7 +561,7 @@ function OutletEditModal({
           placeholder="Add feature…"
         />
 
-        {/* Contact */}
+        {/* ── Contact (unchanged) ──────────────────────── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="label">Phone</label>
@@ -267,7 +575,7 @@ function OutletEditModal({
           </div>
         </div>
 
-        {/* Gallery */}
+        {/* ── Gallery (unchanged) ──────────────────────── */}
         <div>
           <div className="flex items-center justify-between mb-2">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -295,9 +603,9 @@ function OutletEditModal({
           </div>
         </div>
 
-        {/* SEO */}
+        {/* ── SEO (unchanged) ──────────────────────────── */}
         <div className="space-y-3">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">SEO & visibility</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">SEO &amp; visibility</div>
           <div>
             <label className="label">Meta title</label>
             <input className="input" value={form.meta_title ?? ''}
@@ -329,6 +637,10 @@ function OutletEditModal({
     </Modal>
   );
 }
+
+/* ══════════════════════════════════════════════════════════════
+   LIST EDITOR (unchanged)
+   ══════════════════════════════════════════════════════════════ */
 
 function ListEditor({
   title, hint, items, onChange, placeholder,

@@ -6,8 +6,15 @@ import { SectionHeading } from '@/components/ui/SectionHeading';
 import { PageHero } from '@/components/layout/PageHero';
 import { HostelCard } from '@/components/hostels/HostelCard';
 import { getHostels } from '@/lib/api';
+import { safeSlug } from '@/lib/slug';
 import { cn } from '@/lib/utils';
 import type { HostelSummary } from '@/lib/types';
+
+/* ══════════════════════════════════════════════════════════════
+   Never statically pre-render — always fetch fresh from the DB.
+   ══════════════════════════════════════════════════════════════ */
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export const metadata = {
   title: 'Student Hostels',
@@ -19,8 +26,6 @@ export const metadata = {
       'Safe, modern, affordable student accommodation at the UNILIA Laws Campus.',
   },
 };
-
-export const revalidate = 60;
 
 /* ══════════════════════════════════════════════════════════════
    FILTERS
@@ -35,9 +40,9 @@ const FILTERS: Array<{ key: Gender; label: string; icon: React.ElementType }> = 
   { key: 'mixed',  label: 'Executive',   icon: Sparkles },
 ];
 
-function filterHostels(hostels: HostelSummary[], gender: Gender) {
-  if (gender === 'all') return hostels;
-  return hostels.filter((h) => h.gender === gender);
+function filterByGender(list: HostelSummary[], gender: Gender): HostelSummary[] {
+  if (gender === 'all') return list;
+  return list.filter((h) => h.gender === gender);
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -54,8 +59,11 @@ export default async function HostelsPage({
     ? params.gender
     : 'all') as Gender;
 
-  const all = await getHostels();
-  const hostels = filterHostels(all, gender);
+  /* Fetch + filter to only entries with a usable slug */
+  const raw = await getHostels();
+  const all = raw.filter((h) => safeSlug(h.slug) !== null);
+
+  const hostels = filterByGender(all, gender);
 
   const counts: Record<Gender, number> = {
     all:    all.length,
@@ -104,9 +112,7 @@ export default async function HostelsPage({
                     <span
                       className={cn(
                         'rounded-full text-[10px] font-bold px-1.5 py-0.5 min-w-[22px] text-center',
-                        active
-                          ? 'bg-white/25 text-white'
-                          : 'bg-slate-100 text-slate-500',
+                        active ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-500',
                       )}
                     >
                       {count}
@@ -117,7 +123,7 @@ export default async function HostelsPage({
             </div>
           )}
 
-          {/* Grid */}
+          {/* Grid / empty state */}
           {hostels.length === 0 ? (
             <EmptyState hasAny={all.length > 0} gender={gender} />
           ) : (
@@ -139,8 +145,8 @@ export default async function HostelsPage({
                   Not sure which hostel fits you best?
                 </div>
                 <div className="text-[13px] text-slate-600 mt-1 max-w-md leading-relaxed">
-                  Send us a message — we&apos;ll help you pick the right room, arrange a
-                  viewing, and reserve your bed.
+                  Send us a message — we&apos;ll help you pick the right room, arrange
+                  a viewing, and reserve your bed.
                 </div>
               </div>
             </div>
@@ -165,7 +171,8 @@ export default async function HostelsPage({
 
 function EmptyState({ hasAny, gender }: { hasAny: boolean; gender: Gender }) {
   if (hasAny && gender !== 'all') {
-    const label = gender === 'male' ? 'boys' : gender === 'female' ? 'girls' : 'executive';
+    const label =
+      gender === 'male' ? 'boys' : gender === 'female' ? 'girls' : 'executive';
     return (
       <div className="mt-14 card max-w-xl mx-auto p-10 text-center">
         <SearchX className="h-10 w-10 text-slate-300 mx-auto" />
@@ -194,8 +201,8 @@ function EmptyState({ hasAny, gender }: { hasAny: boolean; gender: Gender }) {
         No hostels available right now
       </h3>
       <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-        We are updating our listings. Please check back soon or get in touch to find out
-        about upcoming availability.
+        We are updating our listings. Please check back soon or get in touch to find
+        out about upcoming availability.
       </p>
       <Link href="/contact" className="btn-primary mt-6">
         Contact us

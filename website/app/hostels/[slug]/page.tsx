@@ -4,31 +4,42 @@ import { notFound } from 'next/navigation';
 import {
   MapPin, BedDouble, ShieldCheck, Wifi, Droplets, BookOpen, Users,
   CheckCircle2, Phone, MessageCircle, Camera, Sparkles, Utensils,
-  Zap, Lock, Sofa, Bath, Car, Coffee, DoorOpen, CalendarClock, ArrowLeft,
+  Zap, Lock, Sofa, Bath, Car, Coffee, DoorOpen, ArrowLeft, ArrowRight,
+  KeyRound, GraduationCap, Clock, AlertTriangle,
 } from 'lucide-react';
 import { Container } from '@/components/ui/Container';
 import { Section } from '@/components/ui/Section';
-import { BookingForm } from '@/components/hostels/BookingForm';
+import { PageHero } from '@/components/layout/PageHero';
+import { HostelInteractive } from '@/components/hostels/HostelInteractive';
 import { getHostel } from '@/lib/api';
+import { safeSlug } from '@/lib/slug';
 import { SITE, WHATSAPP_LINK } from '@/lib/config';
-import { fmtMoney, GENDER_LABEL, GENDER_TONE } from '@/lib/utils';
+import { fmtMoney, GENDER_LABEL, GENDER_TONE, cleanPhone, cn } from '@/lib/utils';
+import type { HostelRoom } from '@/lib/types';
 
-export const revalidate = 60;
+/* ══════════════════════════════════════════════════════════════
+   Never statically pre-render — always fetch fresh from the DB.
+   ══════════════════════════════════════════════════════════════ */
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
-/* ── Icon resolver ────────────────────────────────────────── */
+/* ══════════════════════════════════════════════════════════════
+   AMENITY ICON RESOLVER
+   ══════════════════════════════════════════════════════════════ */
+
 const AMENITY_ICONS: Array<{ match: RegExp; icon: React.ElementType }> = [
-  { match: /wi-?fi/i,             icon: Wifi },
-  { match: /water/i,              icon: Droplets },
-  { match: /study/i,              icon: BookOpen },
-  { match: /security|cctv|guard/i, icon: ShieldCheck },
-  { match: /power|electric|backup/i, icon: Zap },
-  { match: /key-?card|lock|access/i, icon: Lock },
-  { match: /furnit|sofa|bed/i,    icon: Sofa },
-  { match: /bath|en-?suite|shower/i, icon: Bath },
-  { match: /park|car|garage/i,    icon: Car },
-  { match: /laundry|clean/i,      icon: Sparkles },
+  { match: /wi-?fi/i,                  icon: Wifi },
+  { match: /water/i,                   icon: Droplets },
+  { match: /study|library/i,           icon: BookOpen },
+  { match: /security|cctv|guard/i,     icon: ShieldCheck },
+  { match: /power|electric|backup/i,   icon: Zap },
+  { match: /key-?card|lock|access/i,   icon: Lock },
+  { match: /furnit|sofa|bed/i,         icon: Sofa },
+  { match: /bath|en-?suite|shower/i,   icon: Bath },
+  { match: /park|car|garage/i,         icon: Car },
+  { match: /laundry|clean/i,           icon: Sparkles },
   { match: /dining|kitchen|meal|cafet/i, icon: Utensils },
-  { match: /coffee|tea/i,         icon: Coffee },
+  { match: /coffee|tea/i,              icon: Coffee },
   { match: /matron|staff|warden|superv/i, icon: Users },
 ];
 
@@ -49,22 +60,29 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const hostel = await getHostel(slug);
-  if (!hostel) return { title: 'Hostel not found' };
+  const cleanSlug = safeSlug(slug);
+  if (!cleanSlug) return { title: 'Hostel' };
 
-  return {
-    title: hostel.meta_title ?? hostel.name,
-    description:
-      hostel.meta_description ??
-      hostel.tagline ??
-      hostel.description ??
-      `Stay at ${hostel.name} — safe student accommodation.`,
-    openGraph: {
+  try {
+    const hostel = await getHostel(cleanSlug);
+    if (!hostel) return { title: 'Hostel not found' };
+
+    return {
       title: hostel.meta_title ?? hostel.name,
-      description: hostel.meta_description ?? hostel.description ?? '',
-      images: hostel.hero_image ? [hostel.hero_image] : [],
-    },
-  };
+      description:
+        hostel.meta_description ??
+        hostel.tagline ??
+        hostel.description ??
+        `Stay at ${hostel.name} — safe student accommodation.`,
+      openGraph: {
+        title: hostel.meta_title ?? hostel.name,
+        description: hostel.meta_description ?? hostel.description ?? '',
+        images: hostel.hero_image ? [hostel.hero_image] : [],
+      },
+    };
+  } catch {
+    return { title: 'Hostel' };
+  }
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -77,12 +95,22 @@ export default async function HostelDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const hostel = await getHostel(slug);
+  const cleanSlug = safeSlug(slug);
+  if (!cleanSlug) notFound();
+
+  let hostel;
+  try {
+    hostel = await getHostel(cleanSlug);
+  } catch {
+    return <BackendError />;
+  }
+
   if (!hostel) notFound();
 
-  const rooms = hostel.rooms ?? [];
-  const images = hostel.images ?? [];
-  const gallery = images.filter((img) => img.url !== hostel.hero_image);
+  const rooms    = (hostel.rooms ?? []) as HostelRoom[];
+  const images   = hostel.images ?? [];
+  const gallery  = images.filter((img) => img.url !== hostel.hero_image);
+  const hasRooms = rooms.length > 0;
 
   return (
     <>
@@ -95,31 +123,35 @@ export default async function HostelDetailPage({
               alt={hostel.name}
               fill
               priority
+              sizes="100vw"
               className="object-cover"
             />
           ) : (
             <div className="absolute inset-0 bg-gradient-to-br from-sky-900 to-emerald-900" />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-900/95 via-slate-900/60 to-slate-900/40" />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-900/95 via-slate-900/65 to-slate-900/40" />
         </div>
 
-        <Container className="relative py-20 sm:py-28 text-white">
+        <Container className="relative py-20 sm:py-28 lg:py-32 text-white">
           <nav className="mb-6 text-[11px] text-white/70 flex items-center gap-2">
-            <Link href="/" className="hover:text-white">Home</Link>
+            <Link href="/" className="hover:text-white transition">Home</Link>
             <span className="opacity-50">/</span>
-            <Link href="/hostels" className="hover:text-white">Hostels</Link>
+            <Link href="/hostels" className="hover:text-white transition">Hostels</Link>
             <span className="opacity-50">/</span>
             <span className="text-white/90">{hostel.name}</span>
           </nav>
 
           <div className="flex flex-wrap items-center gap-2 mb-5">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full backdrop-blur px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-widest ring-1 bg-white/95 ${GENDER_TONE[hostel.gender]}`}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full backdrop-blur px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-widest ring-1 bg-white/95',
+                GENDER_TONE[hostel.gender],
+              )}
             >
               {GENDER_LABEL[hostel.gender]}
             </span>
             {hostel.is_featured && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 text-amber-950 px-3 py-1.5 text-[11px] font-bold uppercase tracking-widest">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 text-amber-950 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-widest">
                 <Sparkles className="h-3 w-3" />
                 Featured
               </span>
@@ -131,7 +163,7 @@ export default async function HostelDetailPage({
           </h1>
 
           {hostel.tagline && (
-            <p className="mt-4 text-lg text-white/90 max-w-2xl leading-relaxed">
+            <p className="mt-4 text-lg sm:text-xl text-white/90 max-w-2xl leading-relaxed">
               {hostel.tagline}
             </p>
           )}
@@ -146,17 +178,18 @@ export default async function HostelDetailPage({
                 )}
               </span>
             )}
+
             {hostel.available_beds > 0 ? (
               <span className="inline-flex items-center gap-2 bg-emerald-500 rounded-full px-3.5 py-1.5 font-bold">
                 <BedDouble className="h-4 w-4" />
-                {hostel.available_beds} bed
-                {hostel.available_beds === 1 ? '' : 's'} available
+                {hostel.available_beds} bed{hostel.available_beds === 1 ? '' : 's'} available
               </span>
             ) : (
               <span className="inline-flex items-center gap-2 bg-rose-500 rounded-full px-3.5 py-1.5 font-bold">
                 Currently full
               </span>
             )}
+
             {images.length > 0 && (
               <span className="inline-flex items-center gap-2 bg-white/10 backdrop-blur rounded-full px-3.5 py-1.5">
                 <Camera className="h-4 w-4" />
@@ -168,22 +201,14 @@ export default async function HostelDetailPage({
       </section>
 
       {/* ══ SPEC STRIP ═════════════════════════════════════════ */}
-      <div className="border-b border-slate-200 bg-white/95 backdrop-blur">
-        <Container className="py-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <Spec
-              icon={DoorOpen}
-              label="Rooms"
-              value={hostel.total_rooms.toString()}
-            />
-            <Spec
-              icon={BedDouble}
-              label="Total beds"
-              value={hostel.total_beds.toString()}
-            />
+      <div className="border-b border-slate-200 bg-white">
+        <Container className="py-5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
+            <Spec icon={DoorOpen} label="Rooms" value={hostel.total_rooms.toString()} />
+            <Spec icon={BedDouble} label="Total beds" value={hostel.total_beds.toString()} />
             <Spec
               icon={Users}
-              label="Available"
+              label="Available now"
               value={hostel.available_beds.toString()}
               tone={hostel.available_beds > 0 ? 'emerald' : 'rose'}
             />
@@ -197,295 +222,271 @@ export default async function HostelDetailPage({
         </Container>
       </div>
 
-      {/* ══ MAIN ══════════════════════════════════════════════ */}
+      {/* ══ MAIN — single column, rooms block is the interactive one ══ */}
       <Section>
         <Container>
-          <div className="grid gap-10 lg:grid-cols-3">
-            {/* ── Left column ─────────────────────────────── */}
-            <div className="lg:col-span-2 space-y-12">
-
-              {/* Description */}
-              {(hostel.long_description || hostel.description) && (
-                <div>
-                  <SectionTitle kicker="About" title="About this hostel" />
-                  <div className="mt-4 text-slate-600 leading-relaxed text-[15px] whitespace-pre-line">
-                    {hostel.long_description || hostel.description}
-                  </div>
+          <div className="space-y-14">
+            {(hostel.long_description || hostel.description) && (
+              <Block kicker="About" title="About this hostel">
+                <div className="text-slate-600 leading-relaxed text-[15px] whitespace-pre-line">
+                  {hostel.long_description || hostel.description}
                 </div>
-              )}
+              </Block>
+            )}
 
-              {/* Photos */}
-              {gallery.length > 0 && (
-                <div>
-                  <SectionTitle
-                    kicker="Gallery"
-                    title="Photos"
-                    icon={Camera}
-                  />
-                  <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {gallery.map((img) => (
-                      <figure
-                        key={img.id}
-                        className="relative aspect-square rounded-2xl overflow-hidden bg-slate-100 group ring-1 ring-slate-200"
-                      >
-                        <Image
-                          src={img.url}
-                          alt={img.caption ?? hostel.name}
-                          fill
-                          sizes="(max-width: 768px) 50vw, 33vw"
-                          className="object-cover group-hover:scale-105 transition-transform duration-500"
-                        />
-                        {img.caption && (
-                          <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-3 text-white text-[11px] font-medium">
-                            {img.caption}
-                          </figcaption>
-                        )}
-                      </figure>
-                    ))}
-                  </div>
+            {gallery.length > 0 && (
+              <Block kicker="Gallery" title="Photos" icon={Camera}>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {gallery.map((img) => (
+                    <figure
+                      key={img.id}
+                      className="relative aspect-square rounded-2xl overflow-hidden bg-slate-100 ring-1 ring-slate-200 group"
+                    >
+                      <Image
+                        src={img.url}
+                        alt={img.caption ?? hostel.name}
+                        fill
+                        sizes="(max-width: 768px) 50vw, 33vw"
+                        className="object-cover group-hover:scale-105 transition-transform duration-500"
+                      />
+                      {img.caption && (
+                        <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-3 text-white text-[11px] font-medium">
+                          {img.caption}
+                        </figcaption>
+                      )}
+                    </figure>
+                  ))}
                 </div>
-              )}
+              </Block>
+            )}
 
-              {/* Amenities */}
-              {hostel.amenities && hostel.amenities.length > 0 && (
-                <div>
-                  <SectionTitle kicker="Amenities" title="What you get" />
-                  <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {hostel.amenities.map((a) => {
-                      const Icon = amenityIcon(a);
-                      return (
-                        <div
-                          key={a}
-                          className="flex items-center gap-3 rounded-xl border border-slate-100 bg-white px-4 py-3 hover:border-sky-200 hover:bg-sky-50/40 transition"
-                        >
-                          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-100">
-                            <Icon className="h-4 w-4" />
-                          </div>
-                          <span className="text-sm font-semibold text-slate-700">
-                            {a}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* What's included */}
-              {hostel.included_items && hostel.included_items.length > 0 && (
-                <div>
-                  <SectionTitle kicker="Included" title="What&apos;s in your stay" />
-                  <div className="mt-5 rounded-2xl border border-emerald-100 bg-emerald-50/40 p-5 sm:p-6">
-                    <ul className="grid gap-3 sm:grid-cols-2">
-                      {hostel.included_items.map((item) => (
-                        <li
-                          key={item}
-                          className="flex items-start gap-3 text-sm text-slate-700"
-                        >
-                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-700 mt-0.5">
-                            <CheckCircle2 className="h-3 w-3" />
-                          </span>
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              )}
-
-              {/* Rooms — only available ones */}
-              <div>
-                <SectionTitle
-                  kicker="Rooms"
-                  title="Available rooms"
-                  icon={DoorOpen}
-                />
-
-                {rooms.length === 0 ? (
-                  <div className="mt-5 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60 p-8 text-center">
-                    <div className="grid h-12 w-12 mx-auto place-items-center rounded-2xl bg-white ring-1 ring-slate-100 text-slate-400">
-                      <DoorOpen className="h-5 w-5" />
-                    </div>
-                    <div className="mt-4 text-[15px] font-bold text-slate-900">
-                      All rooms are currently full
-                    </div>
-                    <p className="mt-2 text-sm text-slate-600 max-w-md mx-auto">
-                      This hostel is fully booked at the moment. Send us a request and
-                      we&apos;ll let you know the moment a bed opens up.
-                    </p>
-                    <div className="mt-5 flex justify-center gap-2">
-                      <a
-                        href={WHATSAPP_LINK(`Hi, I'd like to be on the waitlist for ${hostel.name}`)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn-primary !bg-emerald-600 hover:!bg-emerald-500"
-                      >
-                        <MessageCircle className="h-4 w-4" /> Join waitlist
-                      </a>
-                      <Link href="/hostels" className="btn-outline">
-                        Browse other hostels
-                      </Link>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mt-5 space-y-3">
-                    {rooms.map((r) => {
-                      const utilPct = r.capacity
-                        ? Math.round((r.active_occupants / r.capacity) * 100)
-                        : 0;
-                      return (
-                        <div
-                          key={r.id}
-                          className="rounded-2xl border-2 border-emerald-100 bg-white p-5 hover:border-emerald-300 hover:shadow-card transition"
-                        >
-                          <div className="flex flex-wrap items-center gap-4">
-                            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-sky-500 to-emerald-500 text-white font-extrabold text-[15px] shadow-md shadow-sky-500/20">
-                              {r.room_number}
-                            </div>
-
-                            <div className="flex-1 min-w-[140px]">
-                              <div className="font-bold text-slate-900 capitalize text-[15px]">
-                                {r.room_type} room
-                              </div>
-                              <div className="text-[12px] text-slate-500 mt-0.5">
-                                Sleeps {r.capacity} · {r.active_occupants} occupied
-                              </div>
-                              <div className="mt-2 h-1.5 w-32 rounded-full bg-slate-100 overflow-hidden">
-                                <div
-                                  className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500"
-                                  style={{ width: `${utilPct}%` }}
-                                />
-                              </div>
-                            </div>
-
-                            <div className="text-right shrink-0">
-                              <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
-                                Per bed / month
-                              </div>
-                              <div className="text-lg font-extrabold text-emerald-700">
-                                {fmtMoney(r.price_per_month)}
-                              </div>
-                            </div>
-
-                            <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-bold uppercase tracking-wider px-3 py-1">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                              {r.available_beds} free
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* House rules */}
-              {hostel.house_rules && hostel.house_rules.length > 0 && (
-                <div>
-                  <SectionTitle kicker="Rules" title="House rules" />
-                  <div className="mt-5 rounded-2xl border border-amber-100 bg-amber-50/50 p-5 sm:p-6">
-                    <ul className="space-y-3">
-                      {hostel.house_rules.map((rule, i) => (
-                        <li
-                          key={i}
-                          className="flex items-start gap-3 text-sm text-slate-700"
-                        >
-                          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
-                            {i + 1}
-                          </span>
-                          <span className="pt-0.5">{rule}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              )}
-
-              {/* Nearby */}
-              {hostel.nearby_places && hostel.nearby_places.length > 0 && (
-                <div>
-                  <SectionTitle kicker="Location" title="What&apos;s nearby" />
-                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                    {hostel.nearby_places.map((place, i) => (
+            {hostel.amenities && hostel.amenities.length > 0 && (
+              <Block kicker="Amenities" title="What you get">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {hostel.amenities.map((a) => {
+                    const Icon = amenityIcon(a);
+                    return (
                       <div
-                        key={i}
-                        className="flex items-center gap-3 rounded-xl border border-slate-100 bg-white px-4 py-3 hover:border-emerald-200 transition"
+                        key={a}
+                        className="flex items-center gap-3 rounded-xl border border-slate-100 bg-white px-4 py-3 hover:border-sky-200 hover:bg-sky-50/40 transition"
                       >
-                        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100">
-                          <MapPin className="h-4 w-4" />
+                        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+                          <Icon className="h-4 w-4" />
                         </div>
-                        <span className="text-sm font-semibold text-slate-700">
-                          {place}
-                        </span>
+                        <span className="text-sm font-semibold text-slate-700">{a}</span>
                       </div>
+                    );
+                  })}
+                </div>
+              </Block>
+            )}
+
+            {hostel.included_items && hostel.included_items.length > 0 && (
+              <Block kicker="Included" title="What's in your stay">
+                <div className="rounded-2xl border border-emerald-100 bg-emerald-50/40 p-5 sm:p-6">
+                  <ul className="grid gap-3 sm:grid-cols-2">
+                    {hostel.included_items.map((item) => (
+                      <li key={item} className="flex items-start gap-3 text-sm text-slate-700">
+                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-700 mt-0.5">
+                          <CheckCircle2 className="h-3 w-3" />
+                        </span>
+                        <span>{item}</span>
+                      </li>
                     ))}
+                  </ul>
+                </div>
+              </Block>
+            )}
+
+            <div className="rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50/70 via-white to-emerald-50/60 p-5 sm:p-6">
+              <div className="flex items-start gap-4">
+                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-sky-600 ring-1 ring-sky-100 shadow-sm">
+                  <GraduationCap className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-[15px] font-bold text-slate-900">
+                    Payment is per semester
+                  </div>
+                  <p className="mt-1.5 text-[13px] text-slate-600 leading-relaxed">
+                    Rent is charged once per semester, regardless of when you move
+                    in. Whether you arrive on day one or mid-semester, the price is
+                    the same — you&apos;re securing your bed for the full term.
+                  </p>
+                  <div className="mt-3 flex items-center gap-2 text-[12px] font-semibold text-slate-700">
+                    <Clock className="h-3.5 w-3.5 text-sky-500" />
+                    Room held 24h after booking while payment is confirmed.
                   </div>
                 </div>
-              )}
+              </div>
             </div>
 
-            {/* ── Right column ────────────────────────────── */}
-            <aside className="lg:sticky lg:top-24 h-fit space-y-5">
-              {rooms.length > 0 ? (
-                <BookingForm hostelSlug={hostel.slug} rooms={rooms} />
+            {/* ── ROOMS + INTERACTIVE BOOKING ─────────────── */}
+            <Block kicker="Rooms" title="Available rooms" icon={DoorOpen}>
+              {hasRooms ? (
+                <HostelInteractive
+                  hostelSlug={hostel.slug}
+                  hostelName={hostel.name}
+                  rooms={rooms}
+                />
               ) : (
-                <div className="card p-6 text-center">
-                  <div className="grid h-12 w-12 mx-auto place-items-center rounded-2xl bg-rose-50 text-rose-600 ring-1 ring-rose-100">
-                    <DoorOpen className="h-5 w-5" />
+                <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60 p-8 text-center">
+                  <div className="grid h-14 w-14 mx-auto place-items-center rounded-2xl bg-white ring-1 ring-slate-100 text-slate-400">
+                    <DoorOpen className="h-6 w-6" />
                   </div>
-                  <h3 className="mt-4 text-[15px] font-bold text-slate-900">
-                    No beds available right now
-                  </h3>
-                  <p className="mt-2 text-[13px] text-slate-600 leading-relaxed">
-                    This hostel is fully booked. Talk to us to be notified when a bed
-                    frees up.
+                  <div className="mt-4 text-[16px] font-bold text-slate-900">
+                    All rooms are currently full
+                  </div>
+                  <p className="mt-2 text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                    This hostel is fully booked at the moment. Send us a request and
+                    we&apos;ll notify you the moment a bed opens up.
                   </p>
-                  <a
-                    href={WHATSAPP_LINK(`Hi, I'd like to be on the waitlist for ${hostel.name}`)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn-primary w-full mt-5 !bg-emerald-600 hover:!bg-emerald-500"
-                  >
-                    <MessageCircle className="h-4 w-4" /> Join waitlist
-                  </a>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    <a
+                      href={WHATSAPP_LINK(`Hi, I'd like to be on the waitlist for ${hostel.name}`)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-primary !bg-emerald-600 hover:!bg-emerald-500"
+                    >
+                      <MessageCircle className="h-4 w-4" /> Join waitlist
+                    </a>
+                    <Link href="/hostels" className="btn-outline">
+                      Browse other hostels
+                    </Link>
+                  </div>
                 </div>
               )}
+            </Block>
 
-              {/* Contact card */}
-              <div className="card p-6">
+            {hostel.house_rules && hostel.house_rules.length > 0 && (
+              <Block kicker="Rules" title="House rules">
+                <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-5 sm:p-6">
+                  <ul className="space-y-3">
+                    {hostel.house_rules.map((rule, i) => (
+                      <li key={i} className="flex items-start gap-3 text-sm text-slate-700">
+                        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                          {i + 1}
+                        </span>
+                        <span className="pt-0.5">{rule}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </Block>
+            )}
+
+            {hostel.nearby_places && hostel.nearby_places.length > 0 && (
+              <Block kicker="Location" title="What's nearby">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {hostel.nearby_places.map((place, i) => (
+                    <div
+                      key={i}
+                      className="flex items-center gap-3 rounded-xl border border-slate-100 bg-white px-4 py-3 hover:border-emerald-200 transition"
+                    >
+                      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100">
+                        <MapPin className="h-4 w-4" />
+                      </div>
+                      <span className="text-sm font-semibold text-slate-700">{place}</span>
+                    </div>
+                  ))}
+                </div>
+              </Block>
+            )}
+
+            {/* ── HELP CARD (was sidebar) ─────────────────── */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Link
+                href="/booking-status"
+                className="card p-5 flex items-center gap-3 hover:shadow-card-hover transition group"
+              >
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+                  <KeyRound className="h-4 w-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-bold text-slate-900">
+                    Already booked?
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Check your booking status
+                  </div>
+                </div>
+                <ArrowRight className="h-4 w-4 text-slate-300 group-hover:text-sky-500 transition shrink-0" />
+              </Link>
+
+              <div className="card p-5">
                 <div className="text-[11px] uppercase tracking-widest text-slate-400 font-bold">
                   Need help?
                 </div>
-                <p className="mt-2 text-[13px] text-slate-600 leading-relaxed">
-                  Talk to us directly — we&apos;re happy to answer questions or arrange
-                  a viewing.
+                <p className="mt-1.5 text-[13px] text-slate-600 leading-relaxed">
+                  Talk to us — we&apos;re happy to answer questions or arrange a
+                  viewing.
                 </p>
-                <div className="mt-4 space-y-2">
+                <div className="mt-3 flex gap-2">
                   <a
                     href={WHATSAPP_LINK(`Hi, I'm interested in ${hostel.name}`)}
                     target="_blank"
                     rel="noreferrer"
-                    className="btn-primary w-full !bg-emerald-600 hover:!bg-emerald-500"
+                    className="btn-primary flex-1 !bg-emerald-600 hover:!bg-emerald-500 !py-2.5 !text-[13px]"
                   >
                     <MessageCircle className="h-4 w-4" /> WhatsApp
                   </a>
                   <a
-                    href={`tel:${SITE.phone.replace(/\s/g, '')}`}
-                    className="btn-outline w-full"
+                    href={`tel:${cleanPhone(SITE.phone)}`}
+                    className="btn-outline flex-1 !py-2.5 !text-[13px]"
                   >
-                    <Phone className="h-4 w-4" /> {SITE.phone}
+                    <Phone className="h-4 w-4" /> Call
                   </a>
                 </div>
               </div>
+            </div>
 
-              {/* Back link */}
-              <Link
-                href="/hostels"
-                className="btn-ghost w-full justify-start text-[13px]"
-              >
+            <div>
+              <Link href="/hostels" className="btn-ghost justify-start text-[13px]">
                 <ArrowLeft className="h-4 w-4" /> All hostels
               </Link>
-            </aside>
+            </div>
+          </div>
+        </Container>
+      </Section>
+    </>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════
+   BACKEND ERROR FALLBACK
+   ══════════════════════════════════════════════════════════════ */
+
+function BackendError() {
+  return (
+    <>
+      <PageHero
+        title="Temporarily unavailable"
+        subtitle="We couldn't load this hostel right now."
+        image="https://images.unsplash.com/photo-1555854877-bab0e564b8d5?w=2000"
+      />
+      <Section>
+        <Container>
+          <div className="card max-w-lg mx-auto p-10 text-center">
+            <AlertTriangle className="h-10 w-10 text-amber-400 mx-auto" />
+            <h2 className="mt-4 text-lg font-bold text-slate-900">
+              Something went wrong on our end
+            </h2>
+            <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+              This is usually temporary. Refresh the page in a moment, or contact us
+              on WhatsApp if the problem continues.
+            </p>
+            <div className="mt-6 flex justify-center gap-2">
+              <Link href="/hostels" className="btn-outline">
+                Back to hostels
+              </Link>
+              <a
+                href={WHATSAPP_LINK('Hi, I got an error on the website')}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-primary !bg-emerald-600 hover:!bg-emerald-500"
+              >
+                Report on WhatsApp
+              </a>
+            </div>
           </div>
         </Container>
       </Section>
@@ -498,10 +499,7 @@ export default async function HostelDetailPage({
    ══════════════════════════════════════════════════════════════ */
 
 function Spec({
-  icon: Icon,
-  label,
-  value,
-  tone = 'slate',
+  icon: Icon, label, value, tone = 'slate',
 }: {
   icon: React.ElementType;
   label: string;
@@ -517,29 +515,26 @@ function Spec({
 
   return (
     <div className="flex items-center gap-3">
-      <div
-        className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ring-1 ${toneCls}`}
-      >
+      <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-xl ring-1', toneCls)}>
         <Icon className="h-4 w-4" />
       </div>
       <div className="min-w-0">
         <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
           {label}
         </div>
-        <div className="text-[14px] font-bold text-slate-900 truncate">{value}</div>
+        <div className="text-[15px] font-bold text-slate-900 truncate">{value}</div>
       </div>
     </div>
   );
 }
 
-function SectionTitle({
-  kicker,
-  title,
-  icon: Icon,
+function Block({
+  kicker, title, icon: Icon, children,
 }: {
   kicker: string;
   title: string;
   icon?: React.ElementType;
+  children: React.ReactNode;
 }) {
   return (
     <div>
@@ -547,10 +542,11 @@ function SectionTitle({
         <span className="h-1 w-6 rounded bg-gradient-to-r from-sky-500 to-emerald-500" />
         {kicker}
       </div>
-      <h2 className="mt-2 text-2xl font-extrabold text-slate-900 flex items-center gap-2.5">
+      <h2 className="mt-2 text-2xl font-extrabold text-slate-900 flex items-center gap-2.5 mb-5">
         {Icon && <Icon className="h-5 w-5 text-slate-400" />}
         {title}
       </h2>
+      {children}
     </div>
   );
 }

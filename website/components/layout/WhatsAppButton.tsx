@@ -1,12 +1,16 @@
 'use client';
 
 import { MessageCircle } from 'lucide-react';
-import { WHATSAPP_LINK } from '@/lib/config';
+import { useSiteSettings } from '@/lib/site-settings';
 
 export function WhatsAppButton() {
+  const { whatsappLink, settings } = useSiteSettings();
+  const num = (settings.whatsapp_number || '').replace(/\D/g, '');
+  if (!num) return null;
+
   return (
     <a
-      href={WHATSAPP_LINK()}
+      href={whatsappLink()}
       target="_blank"
       rel="noreferrer"
       aria-label="Chat on WhatsApp"

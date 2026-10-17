@@ -4,131 +4,162 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Hostel;
-use Illuminate\Support\Collection;
+use App\Models\HostelOccupancy;
+use App\Models\Room;
 
 class PublicHostelController extends Controller
 {
-    /**
-     * GET /api/public/hostels
-     */
+    /* ══════════════════════════════════════════════════════════════════
+       LIST — GET /api/public/hostels
+       ══════════════════════════════════════════════════════════════════ */
     public function index()
     {
-        $hostels = Hostel::query()
-            ->where('is_active', true)
-            ->with([
-                'outlet:id,name,campus,location',
-                'images',
-                'rooms' => fn ($q) => $q->select([
-                    'id', 'hostel_id', 'room_number', 'room_type',
-                    'capacity', 'amount_per_bed_per_month',
-                ]),
-            ])
-            ->orderByDesc('is_featured')
+        $hostels = Hostel::where('is_active', true)
+            ->with(['images'])
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get();
 
-        return $hostels->map(fn (Hostel $h) => $this->serializeSummary($h));
+        return $hostels->map(fn (Hostel $h) => $this->serializeSummary($h))->all();
     }
 
-    /**
-     * GET /api/public/hostels/{slug}
-     */
+    /* ══════════════════════════════════════════════════════════════════
+       DETAIL — GET /api/public/hostels/{slug}
+       ══════════════════════════════════════════════════════════════════ */
     public function show(string $slug)
     {
-        $hostel = Hostel::query()
-            ->where('slug', $slug)
+        $hostel = Hostel::where('slug', $slug)
             ->where('is_active', true)
-            ->with([
-                'outlet:id,name,campus,location',
-                'images',
-                'rooms' => fn ($q) => $q->orderBy('room_number'),
-            ])
+            ->with(['images', 'outlet'])
             ->firstOrFail();
 
         return $this->serializeDetail($hostel);
     }
 
-    /* ══════════════════════════════════════════════════════════════
-       SERIALIZERS
-       ══════════════════════════════════════════════════════════════ */
+    /* ══════════════════════════════════════════════════════════════════
+       SERIALIZERS — no occupant names, no emails, no identifiers
+       ══════════════════════════════════════════════════════════════════ */
 
     private function serializeSummary(Hostel $h): array
     {
-        $rooms = $h->rooms;
-
-        // Available beds now correctly subtracts active holds
-        $availableBeds = (int) $rooms->sum(fn ($r) => $r->available_beds);
-        $totalBeds     = (int) $rooms->sum('capacity');
-        $occupiedBeds  = $totalBeds - $availableBeds;
-        $fromPrice     = $rooms->min('amount_per_bed_per_month');
-
-        $hero = $h->hero_image
-            ?: $h->images->firstWhere('is_cover', true)?->url
-            ?: $h->images->first()?->url;
+        $stats = $this->occupancyStats($h);
 
         return [
-            'id'             => $h->id,
-            'slug'           => $h->slug,
-            'name'           => $h->name,
-            'gender'         => $h->gender,
-            'tagline'        => $h->tagline,
-            'description'    => $h->description,
-            'hero_image'     => $hero,
-            'amenities'      => $h->amenities ?? [],
-            'campus'         => $h->outlet?->campus,
-            'location'       => $h->outlet?->location,
-            'is_featured'    => (bool) $h->is_featured,
-            'total_rooms'    => $rooms->count(),
-            'total_beds'     => $totalBeds,
-            'occupied_beds'  => $occupiedBeds,
-            'available_beds' => $availableBeds,
-            'from_price'     => $fromPrice ? (float) $fromPrice : null,
+            'id'            => (int) $h->id,
+            'slug'          => (string) $h->slug,
+            'name'          => (string) $h->name,
+            'gender'        => (string) $h->gender,
+            'tagline'       => $h->tagline,
+            'description'   => $h->description,
+            'hero_image'    => $h->hero_image,
+            'amenities'     => $h->amenities ?? [],
+            'campus'        => $h->campus,
+            'location'      => $h->location,
+            'is_featured'   => (bool) $h->is_featured,
+
+            'total_rooms'    => $stats['total_rooms'],
+            'total_beds'     => $stats['total_beds'],
+            'occupied_beds'  => $stats['occupied'],
+            'available_beds' => $stats['available'],
+            'from_price'     => $stats['from_price'],
+
+            /* Only the count — no names, no identities. */
+            'total_occupants' => $stats['occupied'],
         ];
     }
+
     private function serializeDetail(Hostel $h): array
     {
-        $summary = $this->serializeSummary($h);
+        return [
+            ...$this->serializeSummary($h),
 
-        $summary['long_description'] = $h->long_description;
-        $summary['included_items']   = $h->included_items ?? [];
-        $summary['house_rules']      = $h->house_rules ?? [];
-        $summary['nearby_places']    = $h->nearby_places ?? [];
-        $summary['meta_title']       = $h->meta_title;
-        $summary['meta_description'] = $h->meta_description;
-        $summary['outlet_name']      = $h->outlet?->name;
+            'long_description' => $h->long_description,
+            'included_items'   => $h->included_items ?? [],
+            'house_rules'      => $h->house_rules ?? [],
+            'nearby_places'    => $h->nearby_places ?? [],
+            'meta_title'       => $h->meta_title,
+            'meta_description' => $h->meta_description,
+            'outlet_name'      => $h->outlet?->name,
 
-        $summary['images'] = $h->images->map(fn ($img) => [
-            'id'       => $img->id,
-            'url'      => $img->url,
-            'caption'  => $img->caption,
-            'is_cover' => (bool) $img->is_cover,
-        ])->values();
+            'images' => $h->images->map(fn ($img) => [
+                'id'       => (int) $img->id,
+                'url'      => (string) $img->url,
+                'caption'  => $img->caption,
+                'is_cover' => (bool) $img->is_cover,
+            ])->all(),
 
-        /*
-         * Only return rooms that still have at least one free bed.
-         * Full rooms are hidden from the public — users don't need to
-         * scroll past them.
-         */
-        $availableRooms = $h->rooms->filter(
-            fn ($r) => max(0, (int) $r->capacity - $r->active_occupants_count) > 0
-        );
+            /* Only rooms with at least one free bed. Full rooms are
+               omitted entirely. Each room carries only anonymous
+               occupancy counts — no names. */
+            'rooms' => $this->availableRooms($h),
+        ];
+    }
 
-        $summary['rooms'] = $availableRooms
-            ->sortBy('amount_per_bed_per_month')
+    /* ══════════════════════════════════════════════════════════════════
+       OCCUPANCY STATS — counts only, from hostel_occupancies
+       ══════════════════════════════════════════════════════════════════ */
+
+    private function occupancyStats(Hostel $h): array
+    {
+        $rooms      = $h->rooms()->get(['id', 'capacity', 'amount_per_bed_per_month']);
+        $roomIds    = $rooms->pluck('id')->all();
+        $totalRooms = $rooms->count();
+        $totalBeds  = (int) $rooms->sum('capacity');
+
+        $occupied = empty($roomIds)
+            ? 0
+            : HostelOccupancy::whereIn('room_id', $roomIds)
+                ->where('is_active', true)
+                ->count();
+
+        $fromPrice = $rooms
+            ->pluck('amount_per_bed_per_month')
+            ->filter(fn ($v) => $v !== null && (float) $v > 0)
+            ->min();
+
+        return [
+            'total_rooms' => $totalRooms,
+            'total_beds'  => $totalBeds,
+            'occupied'    => $occupied,
+            'available'   => max(0, $totalBeds - $occupied),
+            'from_price'  => $fromPrice !== null ? (float) $fromPrice : null,
+        ];
+    }
+
+    /* ══════════════════════════════════════════════════════════════════
+       ROOMS — anonymous counts only
+       ══════════════════════════════════════════════════════════════════ */
+
+    private function availableRooms(Hostel $h): array
+    {
+        return $h->rooms()
+            ->withCount(['activeOccupancies as occupants_count'])
+            ->orderBy('room_number')
+            ->get()
+            ->filter(fn (Room $r) => (int) $r->occupants_count < (int) $r->capacity)
             ->values()
-            ->map(fn ($r) => [
-                'id'               => $r->id,
-                'room_number'      => $r->room_number,
-                'room_type'        => $r->room_type,
-                'capacity'         => (int) $r->capacity,
-                'active_occupants' => (int) $r->active_occupants_count,
-                'available_beds'   => max(0, (int) $r->capacity - $r->active_occupants_count),
-                'price_per_month'  => (float) $r->amount_per_bed_per_month,
-            ]);
+            ->map(function (Room $r) {
+                $active   = (int) $r->occupants_count;
+                $capacity = (int) $r->capacity;
 
-        $summary['all_rooms_full'] = $availableRooms->isEmpty() && $h->rooms->isNotEmpty();
+                return [
+                    'id'               => (int) $r->id,
+                    'room_number'      => (string) $r->room_number,
+                    'room_type'        => (string) $r->room_type,
+                    'capacity'         => $capacity,
+                    'active_occupants' => $active,
+                    'available_beds'   => max(0, $capacity - $active),
+                    'price_per_month'  => (float) $r->amount_per_bed_per_month,
 
-        return $summary;
+                    /* Anonymous per-bed occupancy map:
+                       true = occupied, false = free.
+                       The frontend uses this to render dots — no PII. */
+                    'occupancy' => array_map(
+                        fn (int $i) => $i < $active,
+                        range(0, max(0, $capacity - 1)),
+                    ),
+                ];
+            })
+            ->all();
     }
 }

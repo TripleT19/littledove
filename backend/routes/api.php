@@ -1,31 +1,42 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CareerApplicationController;
+use App\Http\Controllers\Api\CareerController;
 use App\Http\Controllers\Api\CarHireController;
 use App\Http\Controllers\Api\DailySheetController;
 use App\Http\Controllers\Api\ExpenseController;
 use App\Http\Controllers\Api\HostelController;
 use App\Http\Controllers\Api\HostelManagementController;
+use App\Http\Controllers\Api\InquiryController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\LedgerController;
+use App\Http\Controllers\Api\MealPlanPaymentController;
 use App\Http\Controllers\Api\MenuItemController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\OrderManagementController;
+use App\Http\Controllers\Api\OrderPaymentController;
 use App\Http\Controllers\Api\OutletController;
+use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\ProfileController;
+use App\Http\Controllers\Api\PublicCareerApplicationController;
+use App\Http\Controllers\Api\PublicCareerController;
+use App\Http\Controllers\Api\PublicHostelController;
+use App\Http\Controllers\Api\PublicInquiryController;
+use App\Http\Controllers\Api\PublicMealPlanController;
+use App\Http\Controllers\Api\PublicOrderController;
+use App\Http\Controllers\Api\PublicOutletController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\SubscriptionController;
 use App\Http\Controllers\Api\SubscriptionPriceController;
 use App\Http\Controllers\Api\UserController;
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\WebsiteContentController;
-use App\Http\Controllers\Api\PublicHostelController;
-use App\Http\Controllers\Api\PublicInquiryController;
-use App\Http\Controllers\Api\PublicOutletController;
+use Illuminate\Support\Facades\Route;
 
 /* ══════════════════════════════════════════════════════════════════════
-   PUBLIC — AUTHENTICATION
+   PUBLIC — AUTHENTICATION (no throttle, no auth)
    ══════════════════════════════════════════════════════════════════════ */
 Route::prefix('auth')->group(function () {
     Route::post('/login',             [AuthController::class, 'login']);
@@ -36,30 +47,81 @@ Route::prefix('auth')->group(function () {
     Route::post('/activate',          [AuthController::class, 'activate']);
 });
 
-/* ══════════════════════════════════════════════════════════════════
-   PUBLIC — no authentication, rate-limited
-   ══════════════════════════════════════════════════════════════════ */
-    Route::prefix('public')
-        ->middleware('throttle:60,1')
-        ->group(function () {
-            // Hostels
-            Route::get('/hostels',            [PublicHostelController::class, 'index']);
-            Route::get('/hostels/{slug}',     [PublicHostelController::class, 'show']);
+/* ══════════════════════════════════════════════════════════════════════
+   PUBLIC — website read + write endpoints (throttled)
+   ══════════════════════════════════════════════════════════════════════ */
+Route::prefix('public')
+    ->middleware('throttle:60,1')
+    ->group(function () {
+        Route::get('/hostels',        [PublicHostelController::class, 'index']);
+        Route::get('/hostels/{slug}', [PublicHostelController::class, 'show']);
 
-            Route::get ('/outlets',                 [PublicOutletController::class, 'index']);
-            Route::get ('/outlets/{slug}',          [PublicOutletController::class, 'show']);
-            Route::get ('/outlets/{slug}/menu',     [PublicOutletController::class, 'menu']);
+        Route::get('/outlets',             [PublicOutletController::class, 'index']);
+        Route::get('/outlets/{slug}',      [PublicOutletController::class, 'show']);
+        Route::get('/outlets/{slug}/menu', [PublicOutletController::class, 'menu']);
 
-            Route::post('/hostel-bookings',          [PublicInquiryController::class, 'bookHostel']);
-            Route::post('/hostel-bookings/lookup',   [PublicInquiryController::class, 'lookupBooking']);
-            Route::get ('/hostel-bookings/t/{token}',[PublicInquiryController::class, 'showBookingByToken']);
-            Route::post('/hostel-bookings/resend',   [PublicInquiryController::class, 'resendBookingEmail']);
+        Route::post('/hostel-bookings',           [PublicInquiryController::class, 'bookHostel']);
+        Route::post('/hostel-bookings/lookup',    [PublicInquiryController::class, 'lookupBooking']);
+        Route::get ('/hostel-bookings/t/{token}', [PublicInquiryController::class, 'showBookingByToken']);
+        Route::post('/hostel-bookings/resend',    [PublicInquiryController::class, 'resendBookingEmail']);
 
-            // Inquiries / bookings
-            Route::post('/inquiries',         [PublicInquiryController::class, 'store']);
-            Route::post('/hostel-bookings',   [PublicInquiryController::class, 'bookHostel']);
-            Route::post('/meal-plan-inquiry', [PublicInquiryController::class, 'mealPlan']);
+        Route::post('/inquiries',         [PublicInquiryController::class, 'store']);
+        Route::post('/meal-plan-inquiry', [PublicInquiryController::class, 'mealPlan']);
+
+        Route::post('/bookings/{inquiry}/pay',      [PaymentController::class, 'initiate']);
+        Route::post('/bookings/{token}/pay-more',   [PaymentController::class, 'payMore']);
+        Route::get ('/bookings/{token}/verify',     [PaymentController::class, 'verify']);
+        Route::get ('/bookings/{token}/receipt',    [PaymentController::class, 'receipt']);
+        Route::get ('/bookings/{token}/receipt.pdf',[PaymentController::class, 'receiptPdf']);
+
+        Route::post('/restaurant-orders',                  [PublicOrderController::class, 'store']);
+        Route::post('/restaurant-orders/lookup',           [PublicOrderController::class, 'lookup']);
+        Route::get ('/restaurant-orders/t/{token}',        [PublicOrderController::class, 'showByToken']);
+        Route::post('/restaurant-orders/{order}/pay',      [OrderPaymentController::class, 'initiate']);
+        Route::get ('/restaurant-orders/t/{token}/verify', [OrderPaymentController::class, 'verify']);
+
+        Route::post('/meal-plans/subscribe',           [PublicMealPlanController::class, 'subscribe']);
+        Route::post('/meal-plans/lookup',              [PublicMealPlanController::class, 'lookup']);
+        Route::get ('/meal-plans/t/{token}',           [PublicMealPlanController::class, 'showByToken']);
+        Route::get ('/meal-plans/t/{token}/verify',    [MealPlanPaymentController::class, 'verify']);
+        Route::post('/meal-plans/{subscription}/pay',  [MealPlanPaymentController::class, 'initiate']);
+        Route::get ('/meal-plans',                     [PublicMealPlanController::class, 'index']);
+        Route::get ('/meal-plans/{slug}',              [PublicMealPlanController::class, 'show']);
+
+        Route::post('/careers/{career}/apply', [PublicCareerApplicationController::class, 'store']);
+        Route::get ('/careers',                [PublicCareerController::class, 'index']);
+        Route::get ('/careers/{slug}',         [PublicCareerController::class, 'show']);
+
+        Route::get('/settings', function () {
+            $keys = [
+                'semester_name', 'semester_start', 'semester_end',
+                'contact_phone', 'contact_email', 'whatsapp_number',
+                'physical_address', 'office_hours',
+                'company_name', 'company_tagline', 'company_description',
+                'facebook_url', 'instagram_url', 'twitter_url', 'tiktok_url',
+                'footer_description',
+            ];
+
+            return \App\Models\SiteSetting::query()
+                ->whereIn('key', $keys)
+                ->pluck('value', 'key');
         });
+    });
+
+/* ══════════════════════════════════════════════════════════════════════
+   PUBLIC — PayChangu webhooks (NO throttle)
+   ══════════════════════════════════════════════════════════════════════ */
+Route::prefix('public')->group(function () {
+    Route::match(['get', 'post'], '/paychangu/webhook',
+        [PaymentController::class, 'webhook']);
+
+    Route::match(['get', 'post'], '/paychangu/order-webhook',
+        [OrderPaymentController::class, 'webhook']);
+
+    Route::match(['get', 'post'], '/paychangu/subscription-webhook',
+        [MealPlanPaymentController::class, 'webhook']);
+});
+
 /* ══════════════════════════════════════════════════════════════════════
    PROTECTED — requires a valid Sanctum token
    ══════════════════════════════════════════════════════════════════════ */
@@ -98,39 +160,44 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post  ('/users/{user}/send-activation', [UserController::class, 'sendActivation']);
     });
 
-    /* ── OUTLETS ──────────────────────────────────────────────────── */
+    /* ── OUTLETS (admin listing) ──────────────────────────────────── */
     Route::get('/outlets', [OutletController::class, 'index']);
+
+    /* ═══════════════════════════════════════════════════════════════
+       INQUIRIES
+       ═══════════════════════════════════════════════════════════════ */
+    Route::prefix('inquiries')->group(function () {
+        Route::get   ('/',                 [InquiryController::class, 'index']);
+        Route::get   ('/{inquiry}',        [InquiryController::class, 'show']);
+        Route::patch ('/{inquiry}/status', [InquiryController::class, 'updateStatus']);
+        Route::post  ('/{inquiry}/reply',  [InquiryController::class, 'reply']);
+        Route::delete('/{inquiry}',        [InquiryController::class, 'destroy']);
+    });
 
     /* ═══════════════════════════════════════════════════════════════
        DAILY SHEETS
        ═══════════════════════════════════════════════════════════════ */
-Route::prefix('daily-sheets')->group(function () {
+    Route::prefix('daily-sheets')->group(function () {
+        Route::get ('/opening', [DailySheetController::class, 'opening']);
+        Route::post('/opening', [DailySheetController::class, 'opening']);
+        Route::get ('/', [DailySheetController::class, 'index']);
+        Route::post('/', [DailySheetController::class, 'store']);
 
-    /* Static — MUST come before wildcards */
-    Route::get ('/opening', [DailySheetController::class, 'opening']);
-    Route::post('/opening', [DailySheetController::class, 'opening']);
+        Route::get   ('/{dailySheet}', [DailySheetController::class, 'show'])   ->whereNumber('dailySheet');
+        Route::patch ('/{dailySheet}', [DailySheetController::class, 'update']) ->whereNumber('dailySheet');
+        Route::delete('/{dailySheet}', [DailySheetController::class, 'destroy'])->whereNumber('dailySheet');
 
-    /* Collection */
-    Route::get ('/', [DailySheetController::class, 'index']);
-    Route::post('/', [DailySheetController::class, 'store']);
-
-    /* Single resource */
-    Route::get   ('/{dailySheet}', [DailySheetController::class, 'show'])   ->whereNumber('dailySheet');
-    Route::patch ('/{dailySheet}', [DailySheetController::class, 'update']) ->whereNumber('dailySheet');
-    Route::delete('/{dailySheet}', [DailySheetController::class, 'destroy'])->whereNumber('dailySheet');
-
-    /* Actions */
-    Route::post('/{dailySheet}/close',    [DailySheetController::class, 'close'])   ->whereNumber('dailySheet');
-    Route::post('/{dailySheet}/reopen',   [DailySheetController::class, 'reopen'])  ->whereNumber('dailySheet');
-    Route::post('/{dailySheet}/check',    [DailySheetController::class, 'check'])   ->whereNumber('dailySheet');
-    Route::post('/{dailySheet}/approve',  [DailySheetController::class, 'approve']) ->whereNumber('dailySheet');
-    Route::post('/{dailySheet}/reject',   [DailySheetController::class, 'reject'])  ->whereNumber('dailySheet');
-    Route::post('/{dailySheet}/escalate', [DailySheetController::class, 'escalate'])->whereNumber('dailySheet');
-    Route::post('/{dailySheet}/override', [DailySheetController::class, 'override'])->whereNumber('dailySheet');
-});
+        Route::post('/{dailySheet}/close',    [DailySheetController::class, 'close'])   ->whereNumber('dailySheet');
+        Route::post('/{dailySheet}/reopen',   [DailySheetController::class, 'reopen'])  ->whereNumber('dailySheet');
+        Route::post('/{dailySheet}/check',    [DailySheetController::class, 'check'])   ->whereNumber('dailySheet');
+        Route::post('/{dailySheet}/approve',  [DailySheetController::class, 'approve']) ->whereNumber('dailySheet');
+        Route::post('/{dailySheet}/reject',   [DailySheetController::class, 'reject'])  ->whereNumber('dailySheet');
+        Route::post('/{dailySheet}/escalate', [DailySheetController::class, 'escalate'])->whereNumber('dailySheet');
+        Route::post('/{dailySheet}/override', [DailySheetController::class, 'override'])->whereNumber('dailySheet');
+    });
 
     /* ═══════════════════════════════════════════════════════════════
-       ORDERS
+       ORDERS (legacy)
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('orders')->group(function () {
         Route::get  ('/',                [OrderController::class, 'index']);
@@ -139,11 +206,20 @@ Route::prefix('daily-sheets')->group(function () {
     });
 
     /* ═══════════════════════════════════════════════════════════════
+       RESTAURANT ORDER MANAGEMENT
+       ═══════════════════════════════════════════════════════════════ */
+    Route::prefix('order-management')->group(function () {
+        Route::get ('/',               [OrderManagementController::class, 'index']);
+        Route::get ('/lookup',         [OrderManagementController::class, 'lookup']);
+        Route::post('/{order}/claim',  [OrderManagementController::class, 'claim']);
+        Route::post('/{order}/status', [OrderManagementController::class, 'updateStatus']);
+    });
+
+    /* ═══════════════════════════════════════════════════════════════
        SUBSCRIPTIONS
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('subscriptions')->group(function () {
         Route::get('/plans', [SubscriptionController::class, 'plans']);
-
         Route::get ('/', [SubscriptionController::class, 'index']);
         Route::post('/', [SubscriptionController::class, 'store']);
 
@@ -159,9 +235,6 @@ Route::prefix('daily-sheets')->group(function () {
 
     /* ═══════════════════════════════════════════════════════════════
        SUBSCRIPTION PRICES
-       ─────────────────────────────────────────────────────────────────
-       POST /subscription-prices and POST /subscription-prices/upsert
-       both map to `upsert`. The root POST is what the frontend calls.
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('subscription-prices')->group(function () {
         Route::get ('/',       [SubscriptionPriceController::class, 'index']);
@@ -175,7 +248,6 @@ Route::prefix('daily-sheets')->group(function () {
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('invoices')->group(function () {
         Route::get('/next-number', [InvoiceController::class, 'nextNumber']);
-
         Route::get ('/', [InvoiceController::class, 'index']);
         Route::post('/', [InvoiceController::class, 'store']);
 
@@ -213,41 +285,29 @@ Route::prefix('daily-sheets')->group(function () {
        HOSTEL MANAGEMENT
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('hostel-management')->group(function () {
+        Route::get ('/occupants',                    [HostelManagementController::class, 'occupants']);
+        Route::post('/occupants/bulk-store',         [HostelManagementController::class, 'storeOccupantsBulk']);
+        Route::post('/occupants/bulk-payment-start', [HostelManagementController::class, 'bulkSetPaymentStart']);
+        Route::post('/rooms/bulk-store',             [HostelManagementController::class, 'bulkStoreRooms']);
+        Route::post('/rooms/bulk-destroy',           [HostelManagementController::class, 'bulkDestroyRooms']);
 
-        /* ── Static — declared before wildcards ── */
-        Route::get ('/occupants',                   [HostelManagementController::class, 'occupants']);
-        Route::post('/occupants/bulk-store',        [HostelManagementController::class, 'storeOccupantsBulk']);
-        Route::post('/occupants/bulk-payment-start',[HostelManagementController::class, 'bulkSetPaymentStart']);
-        Route::post('/rooms/bulk-store',            [HostelManagementController::class, 'bulkStoreRooms']);
-        Route::post('/rooms/bulk-destroy',          [HostelManagementController::class, 'bulkDestroyRooms']);
-
-        /* ── Root collection = hostels ── */
         Route::get ('/', [HostelManagementController::class, 'index']);
 
-        /* ── Hostels ── */
         Route::post  ('/hostels',                  [HostelManagementController::class, 'storeHostel']);
         Route::patch ('/hostels/{hostel}',         [HostelManagementController::class, 'updateHostel']);
         Route::delete('/hostels/{hostel}',         [HostelManagementController::class, 'destroyHostel']);
         Route::post  ('/hostels/{hostel}/archive', [HostelManagementController::class, 'archiveHostel']);
 
-        /* ── Rooms — single ── */
         Route::post  ('/rooms',        [HostelManagementController::class, 'storeRoom']);
         Route::patch ('/rooms/{room}', [HostelManagementController::class, 'updateRoom']);
         Route::delete('/rooms/{room}', [HostelManagementController::class, 'destroyRoom']);
 
-        /* ── Occupants — detail ── */
         Route::get ('/occupants/{occupancy}', [HostelManagementController::class, 'occupantDetail']);
-
-        /* ── Occupants — actions ── */
         Route::post  ('/occupants/{occupancy}/checkout', [HostelManagementController::class, 'checkout']);
         Route::post  ('/occupants/{occupancy}/payments', [HostelManagementController::class, 'storePayment']);
-        Route::delete(
-            '/occupants/{occupancy}/payments/{payment}',
-            [HostelManagementController::class, 'deletePayment']
-        );
+        Route::delete('/occupants/{occupancy}/payments/{payment}', [HostelManagementController::class, 'deletePayment']);
     });
 
-    /* Legacy alias used by the customer dashboard */
     Route::get('/hostel-bookings', [HostelController::class, 'bookings']);
 
     /* ═══════════════════════════════════════════════════════════════
@@ -255,26 +315,43 @@ Route::prefix('daily-sheets')->group(function () {
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('inventory')->group(function () {
         Route::get('/activity', [InventoryController::class, 'activity']);
-
         Route::get ('/', [InventoryController::class, 'index']);
         Route::post('/', [InventoryController::class, 'store']);
 
         Route::get   ('/{inventoryItem}', [InventoryController::class, 'show']);
         Route::patch ('/{inventoryItem}', [InventoryController::class, 'update']);
         Route::delete('/{inventoryItem}', [InventoryController::class, 'destroy']);
-
-        Route::post('/{inventoryItem}/adjust', [InventoryController::class, 'adjust']);
+        Route::post  ('/{inventoryItem}/adjust', [InventoryController::class, 'adjust']);
     });
 
     /* ═══════════════════════════════════════════════════════════════
-       MENU
+       MENU ITEMS (legacy)
        ═══════════════════════════════════════════════════════════════ */
-Route::prefix('menu-items')->group(function () {
-    Route::get   ('/',       [MenuItemController::class, 'index']);
-    Route::post  ('/',       [MenuItemController::class, 'store']);
-    Route::patch ('/{item}', [MenuItemController::class, 'update']);
-    Route::delete('/{item}', [MenuItemController::class, 'destroy']);
-});
+    Route::prefix('menu-items')->group(function () {
+        Route::get   ('/',       [MenuItemController::class, 'index']);
+        Route::post  ('/',       [MenuItemController::class, 'store']);
+        Route::patch ('/{item}', [MenuItemController::class, 'update']);
+        Route::delete('/{item}', [MenuItemController::class, 'destroy']);
+    });
+
+    /* ═══════════════════════════════════════════════════════════════
+       CAREERS
+       ═══════════════════════════════════════════════════════════════ */
+    Route::prefix('careers')->group(function () {
+        Route::get   ('/',                [CareerController::class, 'index']);
+        Route::post  ('/',                [CareerController::class, 'store']);
+        Route::patch ('/{career}',        [CareerController::class, 'update']);
+        Route::delete('/{career}',        [CareerController::class, 'destroy']);
+        Route::post  ('/{career}/toggle', [CareerController::class, 'togglePublish']);
+    });
+
+    Route::prefix('career-applications')->group(function () {
+        Route::get   ('/',                             [CareerApplicationController::class, 'index']);
+        Route::get   ('/{application}',                [CareerApplicationController::class, 'show']);
+        Route::patch ('/{application}/status',         [CareerApplicationController::class, 'updateStatus']);
+        Route::get   ('/{application}/download/{file}',[CareerApplicationController::class, 'download']);
+        Route::delete('/{application}',                [CareerApplicationController::class, 'destroy']);
+    });
 
     /* ═══════════════════════════════════════════════════════════════
        PROJECT LEDGER
@@ -282,7 +359,6 @@ Route::prefix('menu-items')->group(function () {
     Route::prefix('ledger')->group(function () {
         Route::get('/stats', [LedgerController::class, 'stats']);
 
-        /* Projects */
         Route::prefix('projects')->group(function () {
             Route::get   ('/',          [LedgerController::class, 'projects']);
             Route::post  ('/',          [LedgerController::class, 'storeProject']);
@@ -290,17 +366,14 @@ Route::prefix('menu-items')->group(function () {
             Route::delete('/{project}', [LedgerController::class, 'destroyProject']);
         });
 
-        /* Contractors */
         Route::prefix('contractors')->group(function () {
             Route::get   ('/',             [LedgerController::class, 'contractors']);
             Route::post  ('/',             [LedgerController::class, 'storeContractor']);
             Route::patch ('/{contractor}', [LedgerController::class, 'updateContractor']);
             Route::delete('/{contractor}', [LedgerController::class, 'destroyContractor']);
-
-            Route::get('/{contractor}/statement', [LedgerController::class, 'statement']);
+            Route::get   ('/{contractor}/statement', [LedgerController::class, 'statement']);
         });
 
-        /* Work entries */
         Route::prefix('work-entries')->group(function () {
             Route::get   ('/',        [LedgerController::class, 'workEntries']);
             Route::post  ('/',        [LedgerController::class, 'storeWorkEntry']);
@@ -308,7 +381,6 @@ Route::prefix('menu-items')->group(function () {
             Route::delete('/{entry}', [LedgerController::class, 'destroyWorkEntry']);
         });
 
-        /* Payments */
         Route::prefix('payments')->group(function () {
             Route::get   ('/',          [LedgerController::class, 'payments']);
             Route::post  ('/',          [LedgerController::class, 'storePayment']);
@@ -318,17 +390,21 @@ Route::prefix('menu-items')->group(function () {
     });
 
     /* ═══════════════════════════════════════════════════════════════
-       REPORTS + EXPORTS
+       REPORTS  ← two new routes added
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('reports')->group(function () {
-        Route::get ('/meta',     [ReportController::class, 'meta']);
-        Route::post('/preview',  [ReportController::class, 'preview']);
-        Route::post('/download', [ReportController::class, 'download']);
-        Route::get ('/history',  [ReportController::class, 'history']);
+        Route::get ('/meta',            [ReportController::class, 'meta']);
+        Route::post('/preview',         [ReportController::class, 'preview']);
+        Route::post('/download',        [ReportController::class, 'download']);
+        Route::get ('/history',         [ReportController::class, 'history']);
+        Route::get ('/online-activity', [ReportController::class, 'onlineActivity']); // ← NEW
+        Route::get ('/new-orders',      [ReportController::class, 'newOrders']);      // ← NEW
     });
 
+    /* ═══════════════════════════════════════════════════════════════
+       WEBSITE CONTENT
+       ═══════════════════════════════════════════════════════════════ */
     Route::prefix('website-content')->group(function () {
-        /* Hostels */
         Route::get   ('/hostels',                            [WebsiteContentController::class, 'hostels']);
         Route::patch ('/hostels/{hostel}',                   [WebsiteContentController::class, 'updateHostel']);
         Route::post  ('/hostels/{hostel}/images',            [WebsiteContentController::class, 'uploadHostelImage']);
@@ -336,34 +412,36 @@ Route::prefix('menu-items')->group(function () {
         Route::delete('/hostels/{hostel}/images/{image}',    [WebsiteContentController::class, 'deleteHostelImage']);
         Route::post  ('/hostels/{hostel}/images/reorder',    [WebsiteContentController::class, 'reorderHostelImages']);
 
-        /* Outlets */
         Route::get   ('/outlets',                            [WebsiteContentController::class, 'outlets']);
         Route::patch ('/outlets/{outlet}',                   [WebsiteContentController::class, 'updateOutlet']);
         Route::post  ('/outlets/{outlet}/image',             [WebsiteContentController::class, 'uploadOutletImage']);
         Route::post  ('/outlets/{outlet}/gallery/delete',    [WebsiteContentController::class, 'deleteOutletGalleryImage']);
 
-        /* Menu */
-        Route::get   ('/outlets/{outlet}/menu',              [WebsiteContentController::class, 'menu']);
-        Route::post  ('/outlets/{outlet}/categories',        [WebsiteContentController::class, 'storeCategory']);
-        Route::patch ('/categories/{category}',              [WebsiteContentController::class, 'updateCategory']);
-        Route::delete('/categories/{category}',              [WebsiteContentController::class, 'destroyCategory']);
+        Route::post  ('/outlets/{outlet}/delivery-locations',      [WebsiteContentController::class, 'storeDeliveryLocation']);
+        Route::patch ('/delivery-locations/{location}',            [WebsiteContentController::class, 'updateDeliveryLocation']);
+        Route::delete('/delivery-locations/{location}',            [WebsiteContentController::class, 'destroyDeliveryLocation']);
 
+        Route::get   ('/outlets/{outlet}/menu',              [WebsiteContentController::class, 'menu']);
+        Route::post  ('/outlets/{outlet}/menu-items/bulk',   [WebsiteContentController::class, 'storeMenuItemsBulk']);
         Route::post  ('/outlets/{outlet}/menu-items',        [WebsiteContentController::class, 'storeMenuItem']);
         Route::patch ('/menu-items/{item}',                  [WebsiteContentController::class, 'updateMenuItem']);
         Route::delete('/menu-items/{item}',                  [WebsiteContentController::class, 'destroyMenuItem']);
         Route::post  ('/menu-items/{item}/image',            [WebsiteContentController::class, 'uploadMenuItemImage']);
 
-        /* Testimonials */
+        Route::post  ('/outlets/{outlet}/categories',        [WebsiteContentController::class, 'storeCategory']);
+        Route::patch ('/categories/{category}',              [WebsiteContentController::class, 'updateCategory']);
+        Route::delete('/categories/{category}',              [WebsiteContentController::class, 'destroyCategory']);
+
         Route::get   ('/testimonials',                       [WebsiteContentController::class, 'testimonials']);
         Route::post  ('/testimonials',                       [WebsiteContentController::class, 'storeTestimonial']);
         Route::patch ('/testimonials/{testimonial}',         [WebsiteContentController::class, 'updateTestimonial']);
         Route::delete('/testimonials/{testimonial}',         [WebsiteContentController::class, 'destroyTestimonial']);
 
-        /* Settings */
         Route::get   ('/settings',                           [WebsiteContentController::class, 'settings']);
         Route::post  ('/settings',                           [WebsiteContentController::class, 'updateSettings']);
     });
-        /* ═══════════════════════════════════════════════════════════════
+
+    /* ═══════════════════════════════════════════════════════════════
        CAR HIRE
        ═══════════════════════════════════════════════════════════════ */
     Route::prefix('car-hire')->group(function () {

@@ -14,6 +14,7 @@ class Outlet extends Model
         /* ── Core ── */
         'name', 'type', 'campus', 'location',
         'inventory_outlet_id', 'is_active',
+        'delivery_enabled', 'takeaway_box_fee', 'allow_own_container',
 
         /* ── Website content ── */
         'slug', 'tagline', 'description', 'long_description', 'hero_image',
@@ -32,6 +33,9 @@ class Outlet extends Model
         'opening_hours'   => 'array',
         'features'        => 'array',
         'inventory_outlet_id' => 'integer',
+        'delivery_enabled'    => 'boolean',
+        'takeaway_box_fee'    => 'float',
+        'allow_own_container' => 'boolean',
     ];
 
     /* ══════════════════════════════════════════════════════════════
@@ -59,6 +63,15 @@ class Outlet extends Model
         });
     }
 
+    public function deliveryLocations(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(OutletDeliveryLocation::class)->orderBy('sort_order');
+    }
+
+    public function subscriptionPrices(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(SubscriptionPrice::class);
+    }
     /* ══════════════════════════════════════════════════════════════
        RELATIONS
        ══════════════════════════════════════════════════════════════ */

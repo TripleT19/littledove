@@ -3,54 +3,92 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use App\Models\Inquiry;
 
 class Room extends Model
 {
-    public function getActiveHoldsCountAttribute(): int
-    {
-        return Inquiry::query()
-            ->where('room_id', $this->id)
-            ->where('payment_status', 'pending')
-            ->where('reserved_until', '>', now())
-            ->count();
-    }
-
-    public static function currentSemester(): array
-    {
-        return [
-            'name'  => static::get('semester_name', 'Current Semester'),
-            'start' => static::get('semester_start', now()->startOfMonth()->toDateString()),
-            'end'   => static::get('semester_end',   now()->addMonths(4)->toDateString()),
-        ];
-    }
-
-    public function getAvailableBedsAttribute(): int
-    {
-        return max(
-            0,
-            (int) $this->capacity
-                - $this->active_occupants_count
-                - $this->active_holds_count
-        );
-    }
     protected $fillable = [
-        'hostel_id', 'room_number', 'room_type',
-        'capacity', 'amount_per_bed_per_month', 'occupied',
-        'price_per_semester', 'status',
+        'hostel_id',
+        'room_number',
+        'room_type',
+        'capacity',
+        'occupied',
+        'status',
+        'amount_per_bed_per_month',
+        'price_per_semester',
     ];
 
     protected $casts = [
+        'capacity'                 => 'integer',
+        'occupied'                 => 'integer',
         'amount_per_bed_per_month' => 'decimal:2',
         'price_per_semester'       => 'decimal:2',
     ];
 
-    public function hostel()      { return $this->belongsTo(Hostel::class); }
-    public function occupancies() { return $this->hasMany(HostelOccupancy::class); }
+    /* ══════════════════════════════════════════════════════════════
+       RELATIONS
+       ══════════════════════════════════════════════════════════════ */
 
-    public function getActiveOccupantsCountAttribute(): int
+    public function hostel()
     {
-        return $this->occupancies()->where('is_active', true)->count();
+        return $this->belongsTo(Hostel::class);
     }
 
+    public function occupancies()
+    {
+        return $this->hasMany(HostelOccupancy::class);
+    }
+
+    public function activeOccupancies()
+    {
+        return $this->hasMany(HostelOccupancy::class)->where('is_active', true);
+    }
+
+    public function inquiries()
+    {
+        return $this->hasMany(Inquiry::class);
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       ACCESSORS — the real source of truth
+       ══════════════════════════════════════════════════════════════ */
+
+    /** Real number of active occupants (from hostel_occupancies). */
+    public function getActiveOccupantsAttribute(): int
+    {
+        /* Use eager-loaded count if available. */
+        if (array_key_exists('active_occupants', $this->attributes)) {
+            return (int) $this->attributes['active_occupants'];
+        }
+        return $this->activeOccupancies()->count();
+    }
+
+    /** Real number of available beds (capacity − active occupants). */
+    public function getAvailableBedsAttribute(): int
+    {
+        return max(0, $this->capacity - $this->active_occupants);
+    }
+
+    public function getIsFullAttribute(): bool
+    {
+        return $this->available_beds === 0;
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       COUNTER SYNC — the "single write" path
+       ══════════════════════════════════════════════════════════════ */
+
+    /**
+     * Recompute `occupied` and `status` from actual occupancy rows.
+     * Called automatically by HostelOccupancy::booted().
+     */
+    public function syncOccupancyCounter(): void
+    {
+        $actual = $this->activeOccupancies()->count();
+
+        $this->occupied = $actual;
+        $this->status   = $actual >= $this->capacity ? 'full' : 'available';
+
+        /* saveQuietly — prevents any model-event loops. */
+        $this->saveQuietly();
+    }
 }

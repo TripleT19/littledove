@@ -8,6 +8,7 @@ use App\Models\HostelImage;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Outlet;
+use App\Models\OutletDeliveryLocation;
 use App\Models\SiteSetting;
 use App\Models\Testimonial;
 use Illuminate\Http\Request;
@@ -19,27 +20,19 @@ use Illuminate\Validation\Rule;
 
 class WebsiteContentController extends Controller
 {
-    /* ══════════════════════════════════════════════════════════════════
-       CACHE KEYS — cleared whenever content changes
-       ══════════════════════════════════════════════════════════════════ */
-    private const CACHE_HOSTELS  = 'public:hostels:v1';
-    private const CACHE_OUTLETS  = 'public:outlets:v1';
-    private const CACHE_MENUS     = 'public:menus:v1';
+    private const CACHE_HOSTELS = 'public:hostels:v1';
+    private const CACHE_OUTLETS = 'public:outlets:v1';
 
     private function forgetPublicCaches(): void
     {
         Cache::forget(self::CACHE_HOSTELS);
         Cache::forget(self::CACHE_OUTLETS);
-        Cache::forget(self::CACHE_MENUS);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
+    /* ══════════════════════════════════════════════════════════════
        HOSTELS
-       ══════════════════════════════════════════════════════════════════ */
+       ══════════════════════════════════════════════════════════════ */
 
-    /**
-     * GET /api/website-content/hostels
-     */
     public function hostels()
     {
         return Hostel::with(['images', 'outlet:id,name'])
@@ -50,54 +43,36 @@ class WebsiteContentController extends Controller
             ->map(fn (Hostel $h) => $this->serializeHostel($h));
     }
 
-    /**
-     * PATCH /api/website-content/hostels/{hostel}
-     */
     public function updateHostel(Request $request, Hostel $hostel)
     {
         $data = $request->validate([
             'slug' => [
-                'nullable', 'string', 'max:120',
-                'regex:/^[a-z0-9-]+$/',
+                'nullable', 'string', 'max:120', 'regex:/^[a-z0-9-]+$/',
                 Rule::unique('hostels', 'slug')->ignore($hostel->id),
             ],
             'tagline'          => ['nullable', 'string', 'max:255'],
             'description'      => ['nullable', 'string', 'max:2000'],
             'long_description' => ['nullable', 'string', 'max:10000'],
-
             'amenities'        => ['nullable', 'array'],
             'amenities.*'      => ['string', 'max:80'],
-
             'included_items'   => ['nullable', 'array'],
             'included_items.*' => ['string', 'max:150'],
-
             'house_rules'      => ['nullable', 'array'],
             'house_rules.*'    => ['string', 'max:200'],
-
             'nearby_places'    => ['nullable', 'array'],
             'nearby_places.*'  => ['string', 'max:150'],
-
             'meta_title'       => ['nullable', 'string', 'max:255'],
             'meta_description' => ['nullable', 'string', 'max:255'],
-
             'is_featured'      => ['sometimes', 'boolean'],
             'sort_order'       => ['sometimes', 'integer', 'min:0', 'max:999'],
         ]);
 
-        // Auto-generate a slug if neither the field nor the existing record has one
         if (empty($data['slug']) && empty($hostel->slug)) {
-            $data['slug'] = $this->uniqueSlug(
-                Hostel::class,
-                $hostel->name,
-                $hostel->id,
-            );
+            $data['slug'] = $this->uniqueSlug(Hostel::class, $hostel->name, $hostel->id);
         }
 
-        // Normalise empty arrays to null so we don't store `[]`
         foreach (['amenities', 'included_items', 'house_rules', 'nearby_places'] as $key) {
-            if (array_key_exists($key, $data) && empty($data[$key])) {
-                $data[$key] = null;
-            }
+            if (array_key_exists($key, $data) && empty($data[$key])) $data[$key] = null;
         }
 
         $hostel->update($data);
@@ -106,9 +81,6 @@ class WebsiteContentController extends Controller
         return $this->serializeHostel($hostel->fresh()->load('images'));
     }
 
-    /**
-     * POST /api/website-content/hostels/{hostel}/images
-     */
     public function uploadHostelImage(Request $request, Hostel $hostel)
     {
         $data = $request->validate([
@@ -117,7 +89,7 @@ class WebsiteContentController extends Controller
         ]);
 
         return DB::transaction(function () use ($hostel, $data, $request) {
-            $path = $request->file('image')->store("hostels/{$hostel->id}", 'public');
+            $path    = $request->file('image')->store("hostels/{$hostel->id}", 'public');
             $isFirst = $hostel->images()->count() === 0;
 
             $image = HostelImage::create([
@@ -128,9 +100,7 @@ class WebsiteContentController extends Controller
                 'is_cover'   => $isFirst,
             ]);
 
-            if ($isFirst) {
-                $hostel->update(['hero_image' => $image->url]);
-            }
+            if ($isFirst) $hostel->update(['hero_image' => $image->url]);
 
             $this->forgetPublicCaches();
 
@@ -141,9 +111,6 @@ class WebsiteContentController extends Controller
         });
     }
 
-    /**
-     * PATCH /api/website-content/hostels/{hostel}/images/{image}
-     */
     public function updateHostelImage(Request $request, Hostel $hostel, HostelImage $image)
     {
         abort_if($image->hostel_id !== $hostel->id, 404);
@@ -167,9 +134,6 @@ class WebsiteContentController extends Controller
         return $this->serializeImage($image->fresh());
     }
 
-    /**
-     * DELETE /api/website-content/hostels/{hostel}/images/{image}
-     */
     public function deleteHostelImage(Hostel $hostel, HostelImage $image)
     {
         abort_if($image->hostel_id !== $hostel->id, 404);
@@ -197,10 +161,6 @@ class WebsiteContentController extends Controller
         return response()->json(['message' => 'Image deleted']);
     }
 
-    /**
-     * POST /api/website-content/hostels/{hostel}/images/reorder
-     * Body: { order: [imageId1, imageId2, ...] }
-     */
     public function reorderHostelImages(Request $request, Hostel $hostel)
     {
         $data = $request->validate([
@@ -221,79 +181,66 @@ class WebsiteContentController extends Controller
         return $hostel->images()->get()->map(fn ($i) => $this->serializeImage($i));
     }
 
-    /* ══════════════════════════════════════════════════════════════════
+    /* ══════════════════════════════════════════════════════════════
        OUTLETS
-       ══════════════════════════════════════════════════════════════════ */
+       ══════════════════════════════════════════════════════════════ */
 
-    /**
-     * GET /api/website-content/outlets
-     */
     public function outlets()
     {
-        return Outlet::with(['menuCategories.menuItems'])
+        return Outlet::with(['menuCategories.menuItems', 'deliveryLocations'])
             ->orderBy('name')
             ->get()
             ->map(fn (Outlet $o) => $this->serializeOutlet($o));
     }
 
-    /**
-     * PATCH /api/website-content/outlets/{outlet}
-     */
     public function updateOutlet(Request $request, Outlet $outlet)
     {
         $data = $request->validate([
             'slug' => [
-                'nullable', 'string', 'max:120',
-                'regex:/^[a-z0-9-]+$/',
+                'nullable', 'string', 'max:120', 'regex:/^[a-z0-9-]+$/',
                 Rule::unique('outlets', 'slug')->ignore($outlet->id),
             ],
             'tagline'          => ['nullable', 'string', 'max:255'],
             'description'      => ['nullable', 'string', 'max:2000'],
             'long_description' => ['nullable', 'string', 'max:10000'],
 
-            'opening_hours'              => ['nullable', 'array'],
-            'opening_hours.*.day'        => ['required_with:opening_hours', 'string', 'max:20'],
-            'opening_hours.*.open'       => ['nullable', 'string', 'max:10'],
-            'opening_hours.*.close'      => ['nullable', 'string', 'max:10'],
-            'opening_hours.*.closed'     => ['nullable', 'boolean'],
+            'opening_hours'          => ['nullable', 'array'],
+            'opening_hours.*.day'    => ['required_with:opening_hours', 'string', 'max:20'],
+            'opening_hours.*.open'   => ['nullable', 'string', 'max:10'],
+            'opening_hours.*.close'  => ['nullable', 'string', 'max:10'],
+            'opening_hours.*.closed' => ['nullable', 'boolean'],
 
             'features'         => ['nullable', 'array'],
             'features.*'       => ['string', 'max:80'],
-
             'phone'            => ['nullable', 'string', 'max:30'],
             'email'            => ['nullable', 'email', 'max:255'],
             'map_embed_url'    => ['nullable', 'string', 'max:2000'],
-
             'meta_title'       => ['nullable', 'string', 'max:255'],
             'meta_description' => ['nullable', 'string', 'max:255'],
-
             'is_published'     => ['sometimes', 'boolean'],
+
+            /* Fulfilment & packaging */
+            'delivery_enabled'    => ['sometimes', 'boolean'],
+            'takeaway_box_fee'    => ['sometimes', 'numeric', 'min:0'],
+            'allow_own_container' => ['sometimes', 'boolean'],
         ]);
 
         if (empty($data['slug']) && empty($outlet->slug)) {
-            $data['slug'] = $this->uniqueSlug(
-                Outlet::class,
-                $outlet->name,
-                $outlet->id,
-            );
+            $data['slug'] = $this->uniqueSlug(Outlet::class, $outlet->name, $outlet->id);
         }
 
         foreach (['opening_hours', 'features'] as $key) {
-            if (array_key_exists($key, $data) && empty($data[$key])) {
-                $data[$key] = null;
-            }
+            if (array_key_exists($key, $data) && empty($data[$key])) $data[$key] = null;
         }
 
         $outlet->update($data);
         $this->forgetPublicCaches();
 
-        return $this->serializeOutlet($outlet->fresh()->load('menuCategories.menuItems'));
+        return $this->serializeOutlet(
+            $outlet->fresh()->load(['menuCategories.menuItems', 'deliveryLocations'])
+        );
     }
 
-    /**
-     * POST /api/website-content/outlets/{outlet}/image
-     * Body: image, role (hero|gallery), caption?
-     */
     public function uploadOutletImage(Request $request, Outlet $outlet)
     {
         $data = $request->validate([
@@ -306,58 +253,35 @@ class WebsiteContentController extends Controller
         $url  = Storage::disk('public')->url($path);
 
         if ($data['role'] === 'hero') {
-            // Delete the old hero if it lived in our storage bucket
             $old = $outlet->hero_image;
             if ($old && str_contains($old, '/storage/')) {
-                $oldPath = Str::after($old, '/storage/');
-                Storage::disk('public')->delete($oldPath);
+                Storage::disk('public')->delete(Str::after($old, '/storage/'));
             }
-
             $outlet->update(['hero_image' => $url]);
             $this->forgetPublicCaches();
-
-            return response()->json([
-                'role' => 'hero',
-                'url'  => $url,
-            ], 201);
+            return response()->json(['role' => 'hero', 'url' => $url], 201);
         }
 
         $gallery   = $outlet->gallery ?? [];
-        $gallery[] = [
-            'url'     => $url,
-            'caption' => $data['caption'] ?? null,
-        ];
-
+        $gallery[] = ['url' => $url, 'caption' => $data['caption'] ?? null];
         $outlet->update(['gallery' => $gallery]);
         $this->forgetPublicCaches();
 
-        return response()->json([
-            'role'    => 'gallery',
-            'url'     => $url,
-            'gallery' => $gallery,
-        ], 201);
+        return response()->json(['role' => 'gallery', 'url' => $url, 'gallery' => $gallery], 201);
     }
 
-    /**
-     * POST /api/website-content/outlets/{outlet}/gallery/delete
-     * Body: { url: "https://..." }
-     */
     public function deleteOutletGalleryImage(Request $request, Outlet $outlet)
     {
-        $data = $request->validate([
-            'url' => ['required', 'string', 'max:2000'],
-        ]);
+        $data = $request->validate(['url' => ['required', 'string', 'max:2000']]);
 
         $gallery = collect($outlet->gallery ?? [])
             ->reject(fn ($g) => ($g['url'] ?? null) === $data['url'])
-            ->values()
-            ->all();
+            ->values()->all();
 
         $outlet->update(['gallery' => $gallery]);
 
         if (str_contains($data['url'], '/storage/')) {
-            $rel = Str::after($data['url'], '/storage/');
-            Storage::disk('public')->delete($rel);
+            Storage::disk('public')->delete(Str::after($data['url'], '/storage/'));
         }
 
         $this->forgetPublicCaches();
@@ -365,13 +289,54 @@ class WebsiteContentController extends Controller
         return response()->json(['gallery' => $gallery]);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       MENU — CATEGORIES
-       ══════════════════════════════════════════════════════════════════ */
+    /* ── Delivery locations ───────────────────────────────────── */
 
-    /**
-     * GET /api/website-content/outlets/{outlet}/menu
-     */
+    public function storeDeliveryLocation(Request $request, Outlet $outlet)
+    {
+        $data = $request->validate([
+            'name'      => ['required', 'string', 'max:120'],
+            'fee'       => ['required', 'numeric', 'min:0'],
+            'is_active' => ['sometimes', 'boolean'],
+        ]);
+
+        $loc = $outlet->deliveryLocations()->create([
+            'name'       => $data['name'],
+            'fee'        => $data['fee'],
+            'is_active'  => $data['is_active'] ?? true,
+            'sort_order' => ($outlet->deliveryLocations()->max('sort_order') ?? -1) + 1,
+        ]);
+
+        $this->forgetPublicCaches();
+
+        return response()->json($loc, 201);
+    }
+
+    public function updateDeliveryLocation(Request $request, OutletDeliveryLocation $location)
+    {
+        $data = $request->validate([
+            'name'       => ['sometimes', 'string', 'max:120'],
+            'fee'        => ['sometimes', 'numeric', 'min:0'],
+            'is_active'  => ['sometimes', 'boolean'],
+            'sort_order' => ['sometimes', 'integer', 'min:0'],
+        ]);
+
+        $location->update($data);
+        $this->forgetPublicCaches();
+
+        return response()->json($location->fresh());
+    }
+
+    public function destroyDeliveryLocation(OutletDeliveryLocation $location)
+    {
+        $location->delete();
+        $this->forgetPublicCaches();
+        return response()->json(['message' => 'Location removed']);
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       MENU — CATEGORIES
+       ══════════════════════════════════════════════════════════════ */
+
     public function menu(Outlet $outlet)
     {
         return $outlet->menuCategories()
@@ -381,9 +346,6 @@ class WebsiteContentController extends Controller
             ->map(fn (MenuCategory $c) => $this->serializeCategory($c));
     }
 
-    /**
-     * POST /api/website-content/outlets/{outlet}/categories
-     */
     public function storeCategory(Request $request, Outlet $outlet)
     {
         $data = $request->validate([
@@ -404,9 +366,6 @@ class WebsiteContentController extends Controller
         return response()->json($this->serializeCategory($cat->load('menuItems')), 201);
     }
 
-    /**
-     * PATCH /api/website-content/categories/{category}
-     */
     public function updateCategory(Request $request, MenuCategory $category)
     {
         $data = $request->validate([
@@ -422,16 +381,11 @@ class WebsiteContentController extends Controller
         return $this->serializeCategory($category->fresh()->load('menuItems'));
     }
 
-    /**
-     * DELETE /api/website-content/categories/{category}
-     */
     public function destroyCategory(MenuCategory $category)
     {
         DB::transaction(function () use ($category) {
-            // Detach items instead of deleting them
             MenuItem::where('menu_category_id', $category->id)
                 ->update(['menu_category_id' => null]);
-
             $category->delete();
         });
 
@@ -440,13 +394,10 @@ class WebsiteContentController extends Controller
         return response()->json(['message' => 'Category deleted']);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
+    /* ══════════════════════════════════════════════════════════════
        MENU — ITEMS
-       ══════════════════════════════════════════════════════════════════ */
+       ══════════════════════════════════════════════════════════════ */
 
-    /**
-     * POST /api/website-content/outlets/{outlet}/menu-items
-     */
     public function storeMenuItem(Request $request, Outlet $outlet)
     {
         $data = $request->validate([
@@ -459,15 +410,12 @@ class WebsiteContentController extends Controller
             'is_featured'       => ['sometimes', 'boolean'],
         ]);
 
-        // Make sure the category (if any) belongs to this outlet
         if (!empty($data['menu_category_id'])) {
-            $ownsCategory = MenuCategory::where('id', $data['menu_category_id'])
+            $owns = MenuCategory::where('id', $data['menu_category_id'])
                 ->where('outlet_id', $outlet->id)
                 ->exists();
-            if (!$ownsCategory) {
-                return response()->json([
-                    'error' => 'The selected category does not belong to this outlet.',
-                ], 422);
+            if (!$owns) {
+                return response()->json(['error' => 'The selected category does not belong to this outlet.'], 422);
             }
         }
 
@@ -475,30 +423,83 @@ class WebsiteContentController extends Controller
             'outlet_id'         => $outlet->id,
             'inventory_item_id' => $data['inventory_item_id'] ?? null,
             'menu_category_id'  => $data['menu_category_id'] ?? null,
+            'name'              => $this->cleanString($data['name'] ?? null),
+            'description'       => $this->cleanString($data['description'] ?? null),
             'price'             => $data['price'],
             'is_available'      => $data['is_available'] ?? true,
             'is_featured'       => $data['is_featured'] ?? false,
             'sort_order'        => (MenuItem::where('outlet_id', $outlet->id)->max('sort_order') ?? -1) + 1,
         ]);
 
-        // Description isn't fillable on the model by default in every codebase
-        if (!empty($data['description'])) {
-            $item->description = $data['description'];
-            $item->save();
-        }
-
         $this->forgetPublicCaches();
 
         return response()->json($this->serializeMenuItem($item->fresh()), 201);
     }
 
-    /**
-     * PATCH /api/website-content/menu-items/{item}
-     */
+    public function storeMenuItemsBulk(Request $request, Outlet $outlet)
+    {
+        $data = $request->validate([
+            'items'                    => ['required', 'array', 'min:1', 'max:100'],
+            'items.*.name'             => ['required', 'string', 'max:150'],
+            'items.*.description'      => ['nullable', 'string', 'max:1000'],
+            'items.*.price'            => ['required', 'numeric', 'min:0'],
+            'items.*.menu_category_id' => ['nullable', 'exists:menu_categories,id'],
+            'items.*.is_available'     => ['sometimes', 'boolean'],
+            'items.*.is_featured'      => ['sometimes', 'boolean'],
+        ]);
+
+        $categoryIds = collect($data['items'])->pluck('menu_category_id')
+            ->filter()->unique()->values();
+
+        if ($categoryIds->isNotEmpty()) {
+            $validCount = MenuCategory::whereIn('id', $categoryIds)
+                ->where('outlet_id', $outlet->id)
+                ->count();
+            if ($validCount !== $categoryIds->count()) {
+                return response()->json([
+                    'error' => 'One or more selected categories do not belong to this outlet.',
+                ], 422);
+            }
+        }
+
+        return DB::transaction(function () use ($data, $outlet) {
+            $nextSort = (MenuItem::where('outlet_id', $outlet->id)->max('sort_order') ?? -1) + 1;
+            $created  = [];
+
+            foreach ($data['items'] as $row) {
+                $name = $this->cleanString($row['name'] ?? null);
+                if (!$name) continue;
+
+                $item = MenuItem::create([
+                    'outlet_id'         => $outlet->id,
+                    'inventory_item_id' => null,
+                    'menu_category_id'  => $row['menu_category_id'] ?? null,
+                    'name'              => $name,
+                    'description'       => $this->cleanString($row['description'] ?? null),
+                    'price'             => $row['price'],
+                    'is_available'      => $row['is_available'] ?? true,
+                    'is_featured'       => $row['is_featured'] ?? false,
+                    'sort_order'        => $nextSort++,
+                ]);
+
+                $created[] = $this->serializeMenuItem($item->fresh());
+            }
+
+            $this->forgetPublicCaches();
+
+            return response()->json([
+                'message' => count($created) . ' item(s) created',
+                'created' => $created,
+                'count'   => count($created),
+            ], 201);
+        });
+    }
+
     public function updateMenuItem(Request $request, MenuItem $item)
     {
         $data = $request->validate([
             'menu_category_id' => ['nullable', 'exists:menu_categories,id'],
+            'name'             => ['sometimes', 'nullable', 'string', 'max:150'],
             'description'      => ['nullable', 'string', 'max:1000'],
             'price'            => ['sometimes', 'numeric', 'min:0'],
             'is_available'     => ['sometimes', 'boolean'],
@@ -507,15 +508,16 @@ class WebsiteContentController extends Controller
         ]);
 
         if (!empty($data['menu_category_id'])) {
-            $ownsCategory = MenuCategory::where('id', $data['menu_category_id'])
+            $owns = MenuCategory::where('id', $data['menu_category_id'])
                 ->where('outlet_id', $item->outlet_id)
                 ->exists();
-            if (!$ownsCategory) {
-                return response()->json([
-                    'error' => 'The selected category does not belong to this outlet.',
-                ], 422);
+            if (!$owns) {
+                return response()->json(['error' => 'The selected category does not belong to this outlet.'], 422);
             }
         }
+
+        if (array_key_exists('name', $data))        $data['name']        = $this->cleanString($data['name']);
+        if (array_key_exists('description', $data)) $data['description'] = $this->cleanString($data['description']);
 
         $item->update($data);
         $this->forgetPublicCaches();
@@ -523,25 +525,16 @@ class WebsiteContentController extends Controller
         return $this->serializeMenuItem($item->fresh());
     }
 
-    /**
-     * DELETE /api/website-content/menu-items/{item}
-     */
     public function destroyMenuItem(MenuItem $item)
     {
         if ($item->image && str_contains($item->image, '/storage/')) {
-            $rel = Str::after($item->image, '/storage/');
-            Storage::disk('public')->delete($rel);
+            Storage::disk('public')->delete(Str::after($item->image, '/storage/'));
         }
-
         $item->delete();
         $this->forgetPublicCaches();
-
         return response()->json(['message' => 'Menu item deleted']);
     }
 
-    /**
-     * POST /api/website-content/menu-items/{item}/image
-     */
     public function uploadMenuItemImage(Request $request, MenuItem $item)
     {
         $request->validate([
@@ -549,26 +542,21 @@ class WebsiteContentController extends Controller
         ]);
 
         if ($item->image && str_contains($item->image, '/storage/')) {
-            $rel = Str::after($item->image, '/storage/');
-            Storage::disk('public')->delete($rel);
+            Storage::disk('public')->delete(Str::after($item->image, '/storage/'));
         }
 
         $path = $request->file('image')->store("menu/{$item->id}", 'public');
         $url  = Storage::disk('public')->url($path);
-
         $item->update(['image' => $url]);
         $this->forgetPublicCaches();
 
         return response()->json(['image' => $url], 201);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
+    /* ══════════════════════════════════════════════════════════════
        TESTIMONIALS
-       ══════════════════════════════════════════════════════════════════ */
+       ══════════════════════════════════════════════════════════════ */
 
-    /**
-     * GET /api/website-content/testimonials
-     */
     public function testimonials()
     {
         return Testimonial::orderBy('sort_order')
@@ -577,9 +565,6 @@ class WebsiteContentController extends Controller
             ->map(fn (Testimonial $t) => $this->serializeTestimonial($t));
     }
 
-    /**
-     * POST /api/website-content/testimonials
-     */
     public function storeTestimonial(Request $request)
     {
         $data = $request->validate([
@@ -604,9 +589,6 @@ class WebsiteContentController extends Controller
         return response()->json($this->serializeTestimonial($t), 201);
     }
 
-    /**
-     * PATCH /api/website-content/testimonials/{testimonial}
-     */
     public function updateTestimonial(Request $request, Testimonial $testimonial)
     {
         $data = $request->validate([
@@ -624,36 +606,22 @@ class WebsiteContentController extends Controller
         return $this->serializeTestimonial($testimonial->fresh());
     }
 
-    /**
-     * DELETE /api/website-content/testimonials/{testimonial}
-     */
     public function destroyTestimonial(Testimonial $testimonial)
     {
         $testimonial->delete();
         $this->forgetPublicCaches();
-
         return response()->json(['message' => 'Testimonial deleted']);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
+    /* ══════════════════════════════════════════════════════════════
        SITE SETTINGS
-       ══════════════════════════════════════════════════════════════════ */
+       ══════════════════════════════════════════════════════════════ */
 
-    /**
-     * GET /api/website-content/settings
-     */
     public function settings()
     {
-        return SiteSetting::query()
-            ->orderBy('key')
-            ->get()
-            ->pluck('value', 'key');
+        return SiteSetting::query()->orderBy('key')->get()->pluck('value', 'key');
     }
 
-    /**
-     * POST /api/website-content/settings
-     * Body: { settings: { key: value, key2: value2, ... } }
-     */
     public function updateSettings(Request $request)
     {
         $data = $request->validate([
@@ -676,9 +644,9 @@ class WebsiteContentController extends Controller
         ]);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
+    /* ══════════════════════════════════════════════════════════════
        SERIALIZERS
-       ══════════════════════════════════════════════════════════════════ */
+       ══════════════════════════════════════════════════════════════ */
 
     private function serializeHostel(Hostel $h): array
     {
@@ -689,24 +657,20 @@ class WebsiteContentController extends Controller
             'is_active'        => (bool) $h->is_active,
             'outlet_id'        => $h->outlet_id,
             'outlet_name'      => $h->outlet?->name,
-
             'slug'             => $h->slug,
             'tagline'          => $h->tagline,
             'description'      => $h->description,
             'long_description' => $h->long_description,
             'hero_image'       => $h->hero_image,
-
             'amenities'        => $h->amenities ?? [],
             'included_items'   => $h->included_items ?? [],
             'house_rules'      => $h->house_rules ?? [],
             'nearby_places'    => $h->nearby_places ?? [],
-
             'meta_title'       => $h->meta_title,
             'meta_description' => $h->meta_description,
             'is_featured'      => (bool) $h->is_featured,
             'sort_order'       => (int) $h->sort_order,
-
-            'images' => $h->images->map(fn (HostelImage $img) => $this->serializeImage($img))->values(),
+            'images'           => $h->images->map(fn (HostelImage $i) => $this->serializeImage($i))->values(),
         ];
     }
 
@@ -724,32 +688,44 @@ class WebsiteContentController extends Controller
     private function serializeOutlet(Outlet $o): array
     {
         return [
-            'id'               => $o->id,
-            'name'             => $o->name,
-            'type'             => $o->type,
-            'campus'           => $o->campus,
-            'location'         => $o->location,
+            'id'                  => $o->id,
+            'name'                => $o->name,
+            'type'                => $o->type,
+            'campus'              => $o->campus,
+            'location'            => $o->location,
             'inventory_outlet_id' => $o->inventory_outlet_id,
+            'slug'                => $o->slug,
+            'tagline'             => $o->tagline,
+            'description'         => $o->description,
+            'long_description'    => $o->long_description,
+            'hero_image'          => $o->hero_image,
+            'gallery'             => $o->gallery ?? [],
+            'opening_hours'       => $o->opening_hours ?? [],
+            'features'            => $o->features ?? [],
+            'phone'               => $o->phone,
+            'email'               => $o->email,
+            'map_embed_url'       => $o->map_embed_url,
+            'meta_title'          => $o->meta_title,
+            'meta_description'    => $o->meta_description,
+            'is_published'        => (bool) $o->is_published,
 
-            'slug'             => $o->slug,
-            'tagline'          => $o->tagline,
-            'description'      => $o->description,
-            'long_description' => $o->long_description,
-            'hero_image'       => $o->hero_image,
-            'gallery'          => $o->gallery ?? [],
-            'opening_hours'    => $o->opening_hours ?? [],
-            'features'         => $o->features ?? [],
-            'phone'            => $o->phone,
-            'email'            => $o->email,
-            'map_embed_url'    => $o->map_embed_url,
+            /* Fulfilment & packaging */
+            'delivery_enabled'    => (bool) ($o->delivery_enabled ?? false),
+            'takeaway_box_fee'    => (float) ($o->takeaway_box_fee ?? 0),
+            'allow_own_container' => (bool) ($o->allow_own_container ?? true),
 
-            'meta_title'       => $o->meta_title,
-            'meta_description' => $o->meta_description,
-            'is_published'     => (bool) $o->is_published,
+            'delivery_locations' => $o->deliveryLocations
+                ->map(fn ($l) => [
+                    'id'         => $l->id,
+                    'name'       => $l->name,
+                    'fee'        => (float) $l->fee,
+                    'is_active'  => (bool) $l->is_active,
+                    'sort_order' => (int) $l->sort_order,
+                ])->values()->all(),
 
-            'menu_categories' => $o->menuCategories->map(
-                fn (MenuCategory $c) => $this->serializeCategory($c)
-            )->values(),
+            'menu_categories' => $o->menuCategories
+                ->map(fn (MenuCategory $c) => $this->serializeCategory($c))
+                ->values(),
         ];
     }
 
@@ -762,9 +738,9 @@ class WebsiteContentController extends Controller
             'description' => $c->description,
             'sort_order'  => (int) $c->sort_order,
             'is_visible'  => (bool) $c->is_visible,
-            'menu_items'  => $c->menuItems->map(
-                fn (MenuItem $m) => $this->serializeMenuItem($m)
-            )->values(),
+            'menu_items'  => $c->menuItems
+                ->map(fn (MenuItem $m) => $this->serializeMenuItem($m))
+                ->values(),
         ];
     }
 
@@ -799,15 +775,17 @@ class WebsiteContentController extends Controller
         ];
     }
 
-    /* ══════════════════════════════════════════════════════════════════
+    /* ══════════════════════════════════════════════════════════════
        HELPERS
-       ══════════════════════════════════════════════════════════════════ */
+       ══════════════════════════════════════════════════════════════ */
 
-    /**
-     * Generate a unique slug from a name.
-     * "Boys Hostel — Laws Campus" → "boys-hostel-laws-campus"
-     * Collisions become -2, -3, ...
-     */
+    private function cleanString(?string $value): ?string
+    {
+        if ($value === null) return null;
+        $trimmed = trim($value);
+        return $trimmed === '' ? null : $trimmed;
+    }
+
     private function uniqueSlug(string $modelClass, string $name, ?int $ignoreId = null): string
     {
         $base = Str::slug($name) ?: 'item';

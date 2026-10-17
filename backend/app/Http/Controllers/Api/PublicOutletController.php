@@ -7,18 +7,14 @@ use App\Models\Outlet;
 
 class PublicOutletController extends Controller
 {
-    /** Types we consider "food & drink" outlets. */
     private const FOOD_TYPES = ['restaurant', 'cafe', 'cafeteria'];
 
-    /**
-     * GET /api/public/outlets
-     */
     public function index()
     {
         $outlets = Outlet::query()
             ->where('is_published', true)
-            ->whereIn('type', self::FOOD_TYPES)   // ← only food & drink
-            ->with('menuCategories.menuItems')
+            ->whereIn('type', self::FOOD_TYPES)
+            ->with(['menuCategories.menuItems', 'deliveryLocations'])
             ->orderByRaw("FIELD(type, 'restaurant', 'cafe', 'cafeteria')")
             ->orderBy('name')
             ->get();
@@ -26,24 +22,18 @@ class PublicOutletController extends Controller
         return $outlets->map(fn (Outlet $o) => $this->serializeSummary($o));
     }
 
-    /**
-     * GET /api/public/outlets/{slug}
-     */
     public function show(string $slug)
     {
         $outlet = Outlet::query()
             ->where('slug', $slug)
             ->where('is_published', true)
             ->whereIn('type', self::FOOD_TYPES)
-            ->with('menuCategories.menuItems')
+            ->with(['menuCategories.menuItems', 'deliveryLocations'])
             ->firstOrFail();
 
         return $this->serializeDetail($outlet);
     }
 
-    /**
-     * GET /api/public/outlets/{slug}/menu
-     */
     public function menu(string $slug)
     {
         $outlet = Outlet::query()
@@ -75,6 +65,12 @@ class PublicOutletController extends Controller
             'opening_hours'   => $o->opening_hours ?? [],
             'features'        => $o->features ?? [],
             'phone'           => $o->phone,
+
+            /* Fulfillment config surfaced to the client */
+            'delivery_enabled'    => (bool) ($o->delivery_enabled ?? false),
+            'takeaway_box_fee'    => (float) ($o->takeaway_box_fee ?? 0),
+            'allow_own_container' => (bool) ($o->allow_own_container ?? true),
+
             'menu_item_count' => $o->menuCategories
                 ->flatMap(fn ($c) => $c->menuItems)
                 ->where('is_available', true)
@@ -93,9 +89,21 @@ class PublicOutletController extends Controller
             'map_embed_url'    => $o->map_embed_url,
             'meta_title'       => $o->meta_title,
             'meta_description' => $o->meta_description,
-            'menu'             => $this->serializeMenu($o),
-            'today_hours'      => $this->todayHours($o),
-            'is_open_now'      => $this->isOpenNow($o),
+
+            /* Only active delivery locations, ordered by sort_order */
+            'delivery_locations' => $o->deliveryLocations
+                ->where('is_active', true)
+                ->map(fn ($l) => [
+                    'id'   => $l->id,
+                    'name' => $l->name,
+                    'fee'  => (float) $l->fee,
+                ])
+                ->values()
+                ->all(),
+
+            'menu'        => $this->serializeMenu($o),
+            'today_hours' => $this->todayHours($o),
+            'is_open_now' => $this->isOpenNow($o),
         ];
     }
 
@@ -119,10 +127,11 @@ class PublicOutletController extends Controller
                         'image'        => $m->image,
                         'is_available' => (bool) $m->is_available,
                         'is_featured'  => (bool) $m->is_featured,
-                    ])->values(),
+                    ])->all(),
                 ];
             })
-            ->values();
+            ->values()
+            ->all();
     }
 
     /* ══════════════════════════════════════════════════════════════

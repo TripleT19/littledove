@@ -9,7 +9,7 @@ import {
   CheckCircle2, Clock, XCircle, AlertTriangle, DollarSign, Activity,
   ShoppingBag, Eye, ChevronRight, Car, Wrench, ShieldAlert, Gauge,
   MapPin, Download, FileText, FileSpreadsheet, History, Check,
-  Eye as EyeIcon,
+  Eye as EyeIcon, Sparkles,
 } from 'lucide-react';
 import { api, getErr } from '@/lib/api';
 import { fmtMoney, fmtNum, fmtDate, fmtDateTime, titleCase } from '@/lib/dates';
@@ -22,9 +22,8 @@ import { toast } from 'sonner';
    ══════════════════════════════════════════════════════════════════════ */
 type AnyObj = Record<string, any>;
 type TabKey =
-  | 'overview' | 'revenue' | 'expenses' | 'operations'
-  | 'fleet' | 'hostels' | 'invoices'
-  | 'download';
+  | 'overview' | 'revenue' | 'online' | 'expenses' | 'operations'
+  | 'fleet' | 'hostels' | 'invoices' | 'downloads' | 'download';
 
 type FormatKey = 'pdf' | 'excel';
 
@@ -33,12 +32,14 @@ const asArray = (d: any): AnyObj[] => (Array.isArray(d) ? d : (d?.data ?? []));
 const TABS: { key: TabKey; label: string; icon: React.ElementType }[] = [
   { key: 'overview',   label: 'Overview',   icon: BarChart3 },
   { key: 'revenue',    label: 'Revenue',    icon: TrendingUp },
+  { key: 'online',     label: 'Online',     icon: Sparkles },
   { key: 'expenses',   label: 'Expenses',   icon: Wallet },
   { key: 'operations', label: 'Operations', icon: Activity },
   { key: 'fleet',      label: 'Fleet',      icon: Car },
   { key: 'hostels',    label: 'Hostels',    icon: BedDouble },
   { key: 'invoices',   label: 'Invoices',   icon: Receipt },
-  { key: 'download',   label: 'Download',   icon: Download },
+  { key: 'downloads',  label: 'Downloads',  icon: History },
+  { key: 'download',   label: 'Export',     icon: Download },
 ];
 
 const CATEGORY_COLORS = [
@@ -96,6 +97,13 @@ export default function ReportsPage() {
   const [carLogs, setCarLogs]           = useState<AnyObj[]>([]);
   const [carStats, setCarStats]         = useState<AnyObj | null>(null);
 
+  /* Online + downloads */
+  const [onlineStats, setOnlineStats] = useState<AnyObj | null>(null);
+  const [onlineRecent, setOnlineRecent] = useState<AnyObj[]>([]);
+  const [recentDownloads, setRecentDownloads] = useState<AnyObj[]>([]);
+  const [downloadHistory, setDownloadHistory] = useState<AnyObj[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
+
   const [loading, setLoading]       = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -113,7 +121,6 @@ export default function ReportsPage() {
   const [pendingAll, setPendingAll]   = useState(false);
 
   const [history, setHistory]         = useState<any[]>([]);
-  const [historyBusy, setHistoryBusy] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
   /* ══════════════════════════════════════════════════════════════════
@@ -142,6 +149,17 @@ export default function ReportsPage() {
       .then((r) => setReportMeta(r.data.reports ?? []))
       .catch(() => {});
   }, []);
+
+  const loadHistory = useCallback(async () => {
+    setHistoryBusy(true);
+    try {
+      const { data } = await api.get('/reports/history');
+      setHistory(data ?? []);
+    } catch (e) { toast.error(getErr(e)); }
+    finally { setHistoryBusy(false); }
+  }, []);
+
+  useEffect(() => { if (showHistory) loadHistory(); }, [showHistory, loadHistory]);
 
   const load = useCallback(async () => {
     if (!me) return;
@@ -193,6 +211,20 @@ export default function ReportsPage() {
       setCarIssues(asArray(carIssuesR.data));
       setCarLogs(asArray(carLogsR.data));
       setCarStats(carStatsR.data);
+
+      /* Online stats + downloads */
+      try {
+        const { data } = await api.get('/reports/online-activity');
+        setOnlineStats(data?.summary ?? null);
+        setOnlineRecent(Array.isArray(data?.recent) ? data.recent : []);
+        setRecentDownloads(Array.isArray(data?.recent_downloads) ? data.recent_downloads : []);
+      } catch { /* silent */ }
+
+      /* Download history (full) */
+      try {
+        const { data } = await api.get('/reports/history');
+        setDownloadHistory(Array.isArray(data) ? data : []);
+      } catch { /* silent */ }
     } catch (e) {
       toast.error(getErr(e, 'Failed to load reports'));
     } finally {
@@ -206,17 +238,6 @@ export default function ReportsPage() {
   }, [me, load]);
 
   const refresh = () => { setRefreshing(true); load(); };
-
-  const loadHistory = useCallback(async () => {
-    setHistoryBusy(true);
-    try {
-      const { data } = await api.get('/reports/history');
-      setHistory(data ?? []);
-    } catch (e) { toast.error(getErr(e)); }
-    finally { setHistoryBusy(false); }
-  }, []);
-
-  useEffect(() => { if (showHistory) loadHistory(); }, [showHistory, loadHistory]);
 
   /* ══════════════════════════════════════════════════════════════════
      DATE PRESETS
@@ -460,7 +481,7 @@ export default function ReportsPage() {
   ]);
 
   /* ══════════════════════════════════════════════════════════════════
-     DOWNLOAD — selection, preview, download, history
+     DOWNLOAD TAB
      ══════════════════════════════════════════════════════════════════ */
   const toggleReport = (key: string) => {
     setSelected((prev) => {
@@ -529,12 +550,13 @@ export default function ReportsPage() {
       setConfirmOpen(false);
       setPendingAll(false);
       if (showHistory) loadHistory();
+      load(); // refresh recent downloads
     } catch (e) {
       toast.error(getErr(e, 'Download failed'));
     } finally {
       setDownloading(false);
     }
-  }, [selected, reportMeta, format, fromDate, toDate, outletId, showHistory, loadHistory]);
+  }, [selected, reportMeta, format, fromDate, toDate, outletId, showHistory, loadHistory, load]);
 
   /* ══════════════════════════════════════════════════════════════════
      ROLE GUARD
@@ -710,11 +732,11 @@ export default function ReportsPage() {
           prefix={agg.netPosition < 0 ? '−' : ''}
         />
         <ReportKpi
-          label="Fleet Utilisation"
-          value={`${agg.fleetUtilization}%`}
-          sub={`${agg.carFleetOnTrip} on trip · ${agg.carFleetAvailable} free`}
-          icon={Car}
-          tone={agg.fleetUtilization >= 70 ? 'emerald' : 'sky'}
+          label="Online Revenue"
+          value={fmtMoney(onlineStats?.total?.revenue ?? 0)}
+          sub={`${onlineStats?.total?.count ?? 0} PayChangu transaction${onlineStats?.total?.count === 1 ? '' : 's'}`}
+          icon={Sparkles}
+          tone="sky"
         />
         <ReportKpi
           label="Compliance Alerts"
@@ -854,9 +876,9 @@ export default function ReportsPage() {
             <SectionTitle icon={UtensilsCrossed} title="Meal Plan Subscriptions" tone="sky"
               action={{ label: 'View plans', href: '/subscriptions' }} />
             <div className="mt-4 grid gap-3 sm:grid-cols-3">
-              <MiniStat label="Total subscriptions" value={fmtNum(agg.totalSubs)}      tone="slate" />
+              <MiniStat label="Total subscriptions" value={fmtNum(agg.totalSubs)}        tone="slate" />
               <MiniStat label="Active"              value={fmtNum(agg.activeSubs.length)} tone="emerald" />
-              <MiniStat label="Revenue collected"   value={fmtMoney(agg.subsRevenue)}   tone="emerald" />
+              <MiniStat label="Revenue collected"   value={fmtMoney(agg.subsRevenue)}     tone="emerald" />
             </div>
             {Object.keys(agg.subsByMeal).length > 0 && (
               <div className="mt-5 space-y-2">
@@ -893,26 +915,6 @@ export default function ReportsPage() {
               <MiniStat label="Completed" value={fmtNum(agg.carCompleted.length)} tone="emerald" />
               <MiniStat label="Ongoing"   value={fmtNum(agg.carOngoing.length)}   tone="sky" />
             </div>
-            {agg.carBookingsCount > 0 && (
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">
-                    With Driver
-                  </div>
-                  <div className="text-[14px] font-bold text-slate-800 mt-1">
-                    {agg.carBookingsWithDriver} booking{agg.carBookingsWithDriver === 1 ? '' : 's'}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">
-                    Self-Drive
-                  </div>
-                  <div className="text-[14px] font-bold text-slate-800 mt-1">
-                    {agg.carBookingsSelfDrive} booking{agg.carBookingsSelfDrive === 1 ? '' : 's'}
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="card !p-5">
@@ -922,6 +924,112 @@ export default function ReportsPage() {
               <MiniStat label="Orders (range)" value={fmtNum(agg.orderCount)}      tone="slate" />
               <MiniStat label="Completed"      value={fmtNum(agg.ordersCompleted)} tone="emerald" />
               <MiniStat label="Revenue"        value={fmtMoney(agg.orderRevenue)}  tone="emerald" />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════
+         TAB: ONLINE
+         ══════════════════════════════════════════════════════════════ */}
+      {tab === 'online' && (
+        <div className="space-y-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+            <MiniStat label="Online Revenue" value={fmtMoney(onlineStats?.total?.revenue ?? 0)} tone="emerald" />
+            <MiniStat label="Meal Plans"     value={fmtMoney(onlineStats?.subscriptions?.revenue ?? 0)} tone="sky" />
+            <MiniStat label="Hostel Payments" value={fmtMoney(onlineStats?.hostel?.revenue ?? 0)} tone="amber" />
+            <MiniStat label="Food Orders"    value={fmtMoney(onlineStats?.orders?.revenue ?? 0)} tone="rose" />
+          </div>
+
+          <div className="card !p-5">
+            <SectionTitle icon={Sparkles} title="PayChangu Transactions" tone="emerald" />
+            <div className="mt-4 grid gap-3 grid-cols-2 sm:grid-cols-4">
+              <StatusTile label="Meal plans"  count={onlineStats?.subscriptions?.count ?? 0} tone="sky"     icon={UtensilsCrossed} />
+              <StatusTile label="Hostel"      count={onlineStats?.hostel?.count ?? 0}        tone="amber"   icon={BedDouble} />
+              <StatusTile label="Food orders" count={onlineStats?.orders?.count ?? 0}        tone="rose"    icon={ShoppingBag} />
+              <StatusTile label="Total"       count={onlineStats?.total?.count ?? 0}         tone="emerald" icon={CheckCircle2} />
+            </div>
+          </div>
+
+          <div className="card !p-5">
+            <SectionTitle icon={TrendingUp} title="Recent Online Transactions" tone="emerald" />
+            <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-[12px] min-w-[560px]">
+                  <thead className="bg-slate-50/70">
+                    <tr className="border-b border-slate-100">
+                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Type</th>
+                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Customer</th>
+                      <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2 hidden md:table-cell">Reference</th>
+                      <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Amount</th>
+                      <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2 hidden sm:table-cell">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {onlineRecent.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-slate-400 text-[12px]">
+                          No online transactions yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      onlineRecent.map((t, i) => (
+                        <tr key={i} className="border-t border-slate-100">
+                          <td className="px-4 py-2.5">
+                            <span className={`inline-flex items-center rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                              t.type === 'Meal Plan'
+                                ? 'bg-sky-50 text-sky-700 ring-sky-200'
+                                : t.type === 'Hostel'
+                                  ? 'bg-amber-50 text-amber-700 ring-amber-200'
+                                  : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                            }`}>
+                              {t.type}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700 truncate max-w-[140px]">
+                            {t.customer ?? '—'}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 hidden md:table-cell truncate max-w-[140px]">
+                            {t.reference ?? '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold text-emerald-700 whitespace-nowrap tabular-nums">
+                            {fmtMoney(t.amount)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right text-[11px] text-slate-500 whitespace-nowrap hidden sm:table-cell">
+                            {t.at ? new Date(t.at).toLocaleString('en-GB', {
+                              day: '2-digit', month: 'short',
+                              hour: '2-digit', minute: '2-digit',
+                            }) : '—'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div className="card !p-4 bg-gradient-to-r from-sky-50 to-emerald-50 border-sky-100">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-sky-600 ring-1 ring-sky-100">
+                  <FileText className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-bold text-slate-900">Need the full list?</div>
+                  <p className="text-[11.5px] text-slate-600">
+                    Download a CSV or PDF of every online transaction for the selected range.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => { setTab('download'); setSelected(new Set(['online'])); }}
+                className="btn-primary btn-sm"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export online
+              </button>
             </div>
           </div>
         </div>
@@ -1243,38 +1351,6 @@ export default function ReportsPage() {
                 <MiniStat label="Resolved"    value={fmtNum(agg.carIssuesResolved)}  tone="emerald" />
                 <MiniStat label="Repair Cost" value={fmtMoney(agg.carRepairCost)}    tone="rose" />
               </div>
-
-              {Object.keys(agg.carBySeverity).length > 0 && (
-                <div className="mt-5 space-y-2">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Severity Mix</div>
-                  {['minor', 'moderate', 'major', 'critical'].map((s) => {
-                    const count = agg.carBySeverity[s] ?? 0;
-                    if (!count) return null;
-                    const total = Object.values(agg.carBySeverity).reduce((sum, v) => sum + (v as number), 0);
-                    return (
-                      <div key={s}>
-                        <div className="flex items-center justify-between text-[11px] mb-1">
-                          <span className="font-semibold text-slate-700">{titleCase(s)}</span>
-                          <span className="text-slate-600">
-                            {count} · {((count / total) * 100).toFixed(0)}%
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                          <div
-                            className={`h-full rounded-full bg-gradient-to-r ${
-                              s === 'critical' ? 'from-rose-600 to-rose-500'
-                              : s === 'major' ? 'from-orange-500 to-orange-400'
-                              : s === 'moderate' ? 'from-amber-500 to-amber-400'
-                              : 'from-sky-500 to-sky-400'
-                            }`}
-                            style={{ width: `${(count / total) * 100}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
             </div>
 
             <div className="card !p-5">
@@ -1285,76 +1361,10 @@ export default function ReportsPage() {
                 <MiniStat label="Fitness ≤30d"     value={fmtNum(Number(agg.compliance.fitness_expiring ?? 0))}    tone="amber" />
                 <MiniStat label="Fitness expired"  value={fmtNum(Number(agg.compliance.fitness_expired ?? 0))}     tone="rose" />
                 <MiniStat label="Service overdue"  value={fmtNum(Number(agg.compliance.service_overdue ?? 0))}     tone="rose" />
-                <MiniStat
-                  label="All clear"
-                  value={agg.complianceAlerts === 0 ? 'Yes' : 'No'}
-                  tone={agg.complianceAlerts === 0 ? 'emerald' : 'rose'}
-                />
-              </div>
-
-              <div className="mt-4 text-[11px] text-slate-500">
-                Vehicles with insurance, fitness, or service due within 30 days, or already past due.
+                <MiniStat label="All clear" value={agg.complianceAlerts === 0 ? 'Yes' : 'No'} tone={agg.complianceAlerts === 0 ? 'emerald' : 'rose'} />
               </div>
             </div>
           </div>
-
-          {carBookingsInRange.length > 0 && (
-            <div className="card !p-5">
-              <SectionTitle icon={ClipboardList} title="Recent Car Bookings" tone="sky" />
-              <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[12px] min-w-[640px]">
-                    <thead className="bg-slate-50/70">
-                      <tr className="border-b border-slate-100">
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Booking #</th>
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Customer</th>
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Vehicle</th>
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2 hidden md:table-cell">Driver</th>
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Status</th>
-                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {carBookingsInRange
-                        .slice()
-                        .sort((a, b) => (b.created_at || '') > (a.created_at || '') ? 1 : -1)
-                        .slice(0, 10)
-                        .map((b) => (
-                          <tr key={b.id} className="border-t border-slate-100">
-                            <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">
-                              {b.booking_no}
-                            </td>
-                            <td className="px-3 py-2.5 text-slate-700 truncate max-w-[160px]">
-                              {b.customer_name || b.user?.full_name || '—'}
-                            </td>
-                            <td className="px-3 py-2.5 text-slate-700 truncate max-w-[140px]">
-                              {b.vehicle?.plate_no ?? '—'}
-                            </td>
-                            <td className="px-3 py-2.5 text-slate-600 hidden md:table-cell truncate max-w-[140px]">
-                              {b.with_driver ? (b.driver_name || b.driver?.full_name || '—') : 'Self-drive'}
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <span className={`inline-flex items-center rounded-full ring-1 font-bold uppercase tracking-wider px-2 py-0.5 text-[10px] ${
-                                b.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                                : b.status === 'ongoing' ? 'bg-purple-50 text-purple-700 ring-purple-200'
-                                : b.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200'
-                                : b.status === 'confirmed' ? 'bg-sky-50 text-sky-700 ring-sky-200'
-                                : 'bg-amber-50 text-amber-700 ring-amber-200'
-                              }`}>
-                                {b.status}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">
-                              {fmtMoney(b.total)}
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -1430,40 +1440,6 @@ export default function ReportsPage() {
               </div>
             </div>
           </div>
-
-          {occupants.filter((o) => Number(o.balance_this_month) > 0).length > 0 && (
-            <div className="card !p-5">
-              <SectionTitle icon={AlertTriangle} title="Top Outstanding Balances" tone="amber" />
-              <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[12px] min-w-[520px]">
-                    <thead className="bg-slate-50/70">
-                      <tr className="border-b border-slate-100">
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Occupant</th>
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Room</th>
-                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Balance</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {occupants
-                        .filter((o) => Number(o.balance_this_month) > 0)
-                        .sort((a, b) => Number(b.balance_this_month) - Number(a.balance_this_month))
-                        .slice(0, 8)
-                        .map((o) => (
-                          <tr key={o.id} className="border-t border-slate-100">
-                            <td className="px-4 py-2.5 font-semibold text-slate-800 truncate">{o.user_name}</td>
-                            <td className="px-3 py-2.5 text-slate-600">{o.room_number} · {o.hostel_name}</td>
-                            <td className="px-3 py-2.5 text-right font-bold text-amber-700 whitespace-nowrap">
-                              {fmtMoney(o.balance_this_month)}
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -1536,58 +1512,137 @@ export default function ReportsPage() {
               </div>
             </div>
           </div>
-
-          {invoices.length > 0 && (
-            <div className="card !p-5">
-              <SectionTitle icon={Receipt} title="Recent Invoices" tone="rose" />
-              <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[12px] min-w-[640px]">
-                    <thead className="bg-slate-50/70">
-                      <tr className="border-b border-slate-100">
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">Invoice #</th>
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Bill To</th>
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Date</th>
-                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Status</th>
-                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Total</th>
-                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Balance</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {invoices
-                        .slice()
-                        .sort((a, b) => (b.invoice_date || '') > (a.invoice_date || '') ? 1 : -1)
-                        .slice(0, 10)
-                        .map((i) => (
-                          <tr key={i.id} className="border-t border-slate-100">
-                            <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">{i.invoice_number}</td>
-                            <td className="px-3 py-2.5 text-slate-700 truncate max-w-[200px]">{i.bill_to}</td>
-                            <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">{fmtDate(i.invoice_date)}</td>
-                            <td className="px-3 py-2.5"><InvoiceStatusBadge status={i.status} /></td>
-                            <td className="px-3 py-2.5 text-right font-bold text-slate-800 whitespace-nowrap">{fmtMoney(i.total)}</td>
-                            <td className={`px-3 py-2.5 text-right font-semibold whitespace-nowrap ${
-                              Number(i.balance) > 0 ? 'text-amber-700' : 'text-slate-400'
-                            }`}>
-                              {Number(i.balance) > 0 ? fmtMoney(i.balance) : '✓'}
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
       {/* ══════════════════════════════════════════════════════════════
-         TAB: DOWNLOAD
+         TAB: DOWNLOADS
+         ══════════════════════════════════════════════════════════════ */}
+      {tab === 'downloads' && (
+        <div className="space-y-4">
+          <div className="card !p-5">
+            <SectionTitle
+              icon={History}
+              title="Download Activity"
+              tone="sky"
+              action={{
+                label: 'Refresh',
+                href: '#',
+              }}
+            />
+
+            {downloadHistory.length === 0 ? (
+              <div className="py-12 text-center">
+                <History className="h-8 w-8 text-slate-300 mx-auto" />
+                <div className="mt-3 text-[13px] font-semibold text-slate-700">
+                  No downloads recorded yet
+                </div>
+                <p className="mt-1 text-[12px] text-slate-500">
+                  Every time a report is exported, it will be logged here.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-4 rounded-xl border border-slate-200 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[12px] min-w-[720px]">
+                    <thead className="bg-slate-50/70">
+                      <tr className="border-b border-slate-100">
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-4 py-2">When</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">By</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Reports</th>
+                        <th className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Format</th>
+                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Rows</th>
+                        <th className="text-right text-[10px] font-bold uppercase tracking-wider text-slate-500 px-3 py-2">Size</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {downloadHistory.slice(0, 20).map((d, i) => (
+                        <tr key={d.id ?? i} className="border-t border-slate-100">
+                          <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap text-[11px]">
+                            {d.created_at ? fmtDateTime(d.created_at) : '—'}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-semibold text-slate-800 truncate max-w-[120px]">
+                              {d.user?.full_name ?? '—'}
+                            </div>
+                            <div className="text-[10px] text-slate-500 uppercase tracking-wider">
+                              {d.user?.role ?? '—'}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex flex-wrap gap-1 max-w-[240px]">
+                              {(d.report_labels ?? []).slice(0, 3).map((r: string) => (
+                                <span key={r} className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                                  {r}
+                                </span>
+                              ))}
+                              {(d.report_labels ?? []).length > 3 && (
+                                <span className="inline-flex items-center rounded-full bg-sky-50 text-sky-700 px-2 py-0.5 text-[10px] font-semibold ring-1 ring-sky-100">
+                                  +{d.report_labels.length - 3}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span className={`inline-flex items-center gap-1 rounded-full ring-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                              d.format === 'pdf'
+                                ? 'bg-rose-50 text-rose-700 ring-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                            }`}>
+                              {d.format === 'pdf' ? <FileText className="h-2.5 w-2.5" /> : <FileSpreadsheet className="h-2.5 w-2.5" />}
+                              {d.format}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-slate-600 tabular-nums">
+                            {fmtNum(d.rows_count ?? 0)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                            {fmtBytes(d.file_size ?? 0)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="card !p-4 bg-gradient-to-r from-slate-50 to-sky-50 border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-sky-600 ring-1 ring-sky-100">
+                  <FileSpreadsheet className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-bold text-slate-900">
+                    Download the full audit log
+                  </div>
+                  <p className="text-[11.5px] text-slate-600">
+                    Every report download with user, role, timestamp, and rows — for compliance.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setTab('download');
+                  setSelected(new Set(['downloads']));
+                }}
+                className="btn-primary btn-sm"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export log
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════
+         TAB: DOWNLOAD (Export)
          ══════════════════════════════════════════════════════════════ */}
       {tab === 'download' && (
         <div className="space-y-4">
-
-          {/* Download History */}
           {showHistory && (
             <div className="card !p-0 overflow-hidden">
               <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
@@ -1599,11 +1654,7 @@ export default function ReportsPage() {
                     Download History
                   </div>
                 </div>
-                <button
-                  onClick={loadHistory}
-                  disabled={historyBusy}
-                  className="btn-outline btn-sm"
-                >
+                <button onClick={loadHistory} disabled={historyBusy} className="btn-outline btn-sm">
                   {historyBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
                   Refresh
                 </button>
@@ -1687,7 +1738,6 @@ export default function ReportsPage() {
             </div>
           )}
 
-          {/* Report picker + format + actions */}
           <div className="card !p-5">
             <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
               <div className="flex items-center gap-2">
@@ -1791,7 +1841,6 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Preview */}
           {preview && Object.keys(preview).length > 0 && (
             <div className="card !p-0 overflow-hidden">
               <div className="flex overflow-x-auto border-b border-slate-100">
@@ -1878,9 +1927,7 @@ export default function ReportsPage() {
         {agg.hostelCount} hostels, and {agg.carBookingsCount} car bookings.
       </div>
 
-      {/* ══════════════════════════════════════════════════════════════
-         DOWNLOAD CONFIRM MODAL
-         ══════════════════════════════════════════════════════════════ */}
+      {/* DOWNLOAD CONFIRM MODAL */}
       {confirmOpen && (
         <div
           className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 backdrop-blur-sm p-4"
@@ -2148,19 +2195,5 @@ function StackedBar({
 function EmptyMini({ message }: { message: string }) {
   return (
     <div className="py-6 text-center text-slate-400 text-[12px]">{message}</div>
-  );
-}
-
-function InvoiceStatusBadge({ status }: { status: string }) {
-  const map: Record<string, { cls: string; label: string }> = {
-    issued:    { cls: 'bg-sky-50 text-sky-700 ring-sky-200',            label: 'Issued' },
-    paid:      { cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200', label: 'Paid' },
-    cancelled: { cls: 'bg-slate-100 text-slate-600 ring-slate-200',      label: 'Cancelled' },
-  };
-  const cfg = map[status] ?? map.issued;
-  return (
-    <span className={`inline-flex items-center rounded-full ring-1 font-bold uppercase tracking-wider px-2 py-0.5 text-[10px] ${cfg.cls}`}>
-      {cfg.label}
-    </span>
   );
 }

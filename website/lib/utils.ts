@@ -4,20 +4,80 @@ import { twMerge } from 'tailwind-merge';
 export const cn = (...i: ClassValue[]) => twMerge(clsx(i));
 
 /* ══════════════════════════════════════════════════════════════
-   FORMATTERS
+   MONEY & NUMBER FORMATTING
+   ──────────────────────────────────────────────────────────────
+   Always use `en-US` for grouping — never `en-MW`.
+
+   Why: `Intl.NumberFormat` / `toLocaleString('en-MW')` depends on
+   the browser's ICU dataset. Many browsers don't ship `en-MW`,
+   so the call silently falls back to a default locale — which on
+   some systems is `en-IN` and produces Indian grouping:
+
+       180000  →  "1,80,000"   ❌  (Indian grouping)
+       180000  →  "180,000"    ✅  (Western grouping)
+
+   `en-US` is present in every ICU build and always produces
+   Western grouping. Use it for all numeric formatting.
    ══════════════════════════════════════════════════════════════ */
 
-/**
- * MWK 45,000
- */
-export const fmtMoney = (n: number | null | undefined) =>
-  n == null ? '—' : `MWK ${Number(n).toLocaleString('en-MW')}`;
+const NUMBER_FMT = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 0,
+});
+
+const NUMBER_FMT_FULL = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
 /**
- * 1,234
+ * Plain number with Western grouping.
+ *   180000   → "180,000"
+ *   1234567  → "1,234,567"
+ *   1234.5   → "1,234.5"
  */
-export const fmtNum = (n: number | null | undefined) =>
-  n == null ? '—' : Number(n).toLocaleString('en-MW');
+export const fmtAmount = (n: number | null | undefined): string =>
+  n == null ? '—' : NUMBER_FMT.format(Number(n));
+
+/**
+ * Currency PREFIX format — "MWK 180,000".
+ * Backward-compatible with the old `fmtMoney`.
+ */
+export const fmtMoney = (
+  n: number | null | undefined,
+  currency: string = 'MWK',
+): string => (n == null ? '—' : `${currency} ${fmtAmount(n)}`);
+
+/**
+ * Currency SUFFIX format — "180,000 MWK".
+ * Use this for booking status, receipts, and anywhere the amount
+ * should lead (matches how prices are written on the site).
+ */
+export const fmtMoneySuffix = (
+  n: number | null | undefined,
+  currency: string = 'MWK',
+): string => (n == null ? '—' : `${fmtAmount(n)} ${currency}`);
+
+/**
+ * With cents — "MWK 180,000.00".
+ */
+export const fmtMoneyFull = (
+  n: number | null | undefined,
+  currency: string = 'MWK',
+): string =>
+  n == null
+    ? '—'
+    : `${currency} ${NUMBER_FMT_FULL.format(Number(n))}`;
+
+/**
+ * Plain integer — "1,234".
+ */
+export const fmtNum = (n: number | null | undefined): string =>
+  n == null ? '—' : NUMBER_FMT.format(Number(n));
+
+/* ══════════════════════════════════════════════════════════════
+   DATE FORMATTERS
+   ══════════════════════════════════════════════════════════════ */
 
 /**
  * "14 Oct 2026"  (or "14 Oct" if includeYear is false)
@@ -72,9 +132,9 @@ export const fmtRelative = (value: string | Date | null | undefined): string => 
   const d = typeof value === 'string' ? new Date(value) : value;
   if (isNaN(d.getTime())) return '—';
 
-  const diffMs = d.getTime() - Date.now();
+  const diffMs  = d.getTime() - Date.now();
   const diffSec = Math.round(diffMs / 1000);
-  const abs = Math.abs(diffSec);
+  const abs     = Math.abs(diffSec);
 
   if (abs < 45) return 'just now';
 
@@ -113,19 +173,10 @@ export const fmtCountdown = (until: string | Date | null | undefined): string =>
   if (diffMs <= 0) return 'Expired';
 
   const hours = Math.floor(diffMs / 3600000);
-  const mins = Math.floor((diffMs % 3600000) / 60000);
+  const mins  = Math.floor((diffMs % 3600000) / 60000);
   if (hours > 0) return `${hours}h ${mins}m`;
   return `${mins}m`;
 };
-
-/**
- * "MWK 45,000.00" (with cents)
- */
-export const fmtMoneyFull = (n: number | null | undefined) =>
-  n == null ? '—' : `MWK ${Number(n).toLocaleString('en-MW', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 
 /**
  * WhatsApp-friendly phone — +265 991 234 567 → +265991234567
@@ -138,15 +189,15 @@ export const cleanPhone = (phone: string | null | undefined) =>
    ══════════════════════════════════════════════════════════════ */
 
 export const GENDER_LABEL: Record<string, string> = {
-  male: 'Boys Only',
+  male:   'Boys Only',
   female: 'Girls Only',
-  mixed: 'Mixed · Executive',
+  mixed:  'Mixed · Executive',
 };
 
 export const GENDER_TONE: Record<string, string> = {
-  male: 'bg-sky-50 text-sky-700 ring-sky-100',
+  male:   'bg-sky-50 text-sky-700 ring-sky-100',
   female: 'bg-pink-50 text-pink-700 ring-pink-100',
-  mixed: 'bg-emerald-50 text-emerald-700 ring-emerald-100',
+  mixed:  'bg-emerald-50 text-emerald-700 ring-emerald-100',
 };
 
 /* ══════════════════════════════════════════════════════════════
