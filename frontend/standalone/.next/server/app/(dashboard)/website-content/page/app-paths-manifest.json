@@ -1,0 +1,3 @@
+{
+  "/(dashboard)/website-content/page": "app/(dashboard)/website-content/page.js"
+}

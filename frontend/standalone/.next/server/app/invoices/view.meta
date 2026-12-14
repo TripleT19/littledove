@@ -1,0 +1,39 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/invoices/layout,_N_T_/invoices/view/layout,_N_T_/invoices/view/page,_N_T_/invoices/view"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/invoices/view/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 160,
+                "slots": null
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/36bb54138cb97c1c74d1d24969c959d0bcd5ec2362cef0ec426417aea6986a11/$/invoices/view",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/invoices/view/page"
+    },
+    "isFallback": false
+  }
+}

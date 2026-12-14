@@ -1,0 +1,3 @@
+{
+  "/activate/[token]/page": "app/activate/[token]/page.js"
+}
