@@ -1,30 +1,25 @@
+import type { NextConfig } from "next";
 
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  output: "standalone",
+const nextConfig: NextConfig = {
+  // Required for cPanel shared hosting (no Node.js server)
+  output: "export",
 
+  // Required when using <Image /> with static export
   images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "*.littledoveinvestment.com",
-        pathname: "/storage/**",
-      },
-      {
-        protocol: "https",
-        hostname: "api.littledoveinvestment.com",
-        pathname: "/storage/**",
-      },
-    ],
+    unoptimized: true,
   },
 
-  experimental: {
-    webpackMemoryOptimizations: true,
-  },
+  // Optional: adds trailing slashes so /about/ resolves correctly on Apache
+  trailingSlash: true,
 
-  productionBrowserSourceMaps: false,
-  poweredByHeader: false,
-  compress: true,
+  turbopack: {
+    rules: {
+      "*.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
 };
 
 export default nextConfig;
