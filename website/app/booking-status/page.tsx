@@ -1,13 +1,14 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, Suspense, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   Loader2, Search, Mail, KeyRound, AlertCircle, CheckCircle2,
-  Clock, XCircle, CalendarDays, BedDouble, Building2, ArrowLeft,
-  Copy, Check, MessageCircle, CreditCard, Lock, ShieldCheck,
-  Sparkles, FileDown, ExternalLink, Wallet, Receipt, Plus,
+  Clock, XCircle, CalendarDays, BedDouble, Building2, Copy, Check,
+  MessageCircle, CreditCard, Lock, ShieldCheck, Sparkles,
+  FileDown, ExternalLink, Wallet, Receipt, Plus, Upload,
+  FileCheck2, RefreshCw, LogOut,
 } from 'lucide-react';
 import { Container } from '@/components/ui/Container';
 import { Section } from '@/components/ui/Section';
@@ -17,7 +18,7 @@ import {
   initiateBookingPayment, payMoreOnBooking,
 } from '@/lib/api';
 import { WHATSAPP_LINK } from '@/lib/config';
-import { fmtDate, fmtCountdown, cn } from '@/lib/utils';
+import { fmtDate, cn } from '@/lib/utils';
 import type { BookingStatus, PaymentCoverage } from '@/lib/types';
 
 const API_BASE = (
@@ -29,7 +30,77 @@ const moneyFmt = new Intl.NumberFormat('en-US', {
 });
 const money = (n: number | null | undefined) => moneyFmt.format(Number(n ?? 0));
 
-/* ─── Coverage helpers ─────────────────────────────────────── */
+/* ─── Date helper ────────────────────────────────────────────── */
+
+function monthLabel(iso: string | null | undefined): string {
+  if (!iso) return '';
+  try {
+    const [y, m] = iso.split('-').map(Number);
+    if (!y || !m) return iso;
+    const d = new Date(y, m - 1, 1);
+    return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  } catch {
+    return iso;
+  }
+}
+
+/* ─── Live tracking ──────────────────────────────────────────── */
+
+const POLL_INTERVAL_MS = 8000;
+
+function bookingSignature(b: BookingStatus): string {
+  const topUps = (b.top_up_requests ?? [])
+    .map((t) => `${t.id}:${t.status}:${t.amount}`)
+    .sort()
+    .join(',');
+  return [
+    b.status,
+    b.payment_status,
+    b.payment_amount ?? '',
+    b.payment_confirmed_at ?? '',
+    b.is_expired ? '1' : '0',
+    b.checked_out ? '1' : '0',
+    b.receipt_number ?? '',
+    topUps,
+  ].join('|');
+}
+
+function isTerminalStatus(b: BookingStatus): boolean {
+  return (
+    b.status === 'cancelled' ||
+    b.status === 'expired' ||
+    b.is_expired === true ||
+    b.checked_out === true
+  );
+}
+
+/* ─── Days-based countdown ───────────────────────────────────── */
+
+function hoursUntil(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return null;
+  return Math.max(0, Math.ceil((t - Date.now()) / (1000 * 60 * 60)));
+}
+
+function formatDaysLeft(hours: number | null | undefined): string {
+  if (hours === null || hours === undefined) return '';
+  if (hours <= 0) return 'Expired';
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} left`;
+  const days = Math.ceil(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} left`;
+}
+
+function countdownLabel(
+  reservedUntil: string | null | undefined,
+  hoursLeft: number | null | undefined,
+): string {
+  const fromIso = hoursUntil(reservedUntil);
+  if (fromIso !== null) return formatDaysLeft(fromIso);
+  return formatDaysLeft(hoursLeft ?? null);
+}
+
+/* ─── Coverage ───────────────────────────────────────────────── */
 
 function monthsForStart(start?: string | null): number {
   if (!start) return 4;
@@ -73,9 +144,7 @@ function computeCoverage(
   };
 }
 
-/* ══════════════════════════════════════════════════════════════
-   PAGE
-   ══════════════════════════════════════════════════════════════ */
+/* ══════════════════════════════════════════════════════════════ */
 
 export default function BookingStatusPage() {
   return (
@@ -106,6 +175,13 @@ function BookingStatusInner() {
   const [code, setCode]           = useState(sp.get('code') ?? '');
   const [resending, setResending] = useState(false);
   const [resendMsg, setResendMsg] = useState('');
+  const [justUpdated, setJustUpdated] = useState(false);
+
+  useEffect(() => {
+    if (!justUpdated) return;
+    const id = setTimeout(() => setJustUpdated(false), 3000);
+    return () => clearTimeout(id);
+  }, [justUpdated]);
 
   useEffect(() => {
     if (!token) return;
@@ -127,6 +203,34 @@ function BookingStatusInner() {
       }
     })();
   }, [token, sp]);
+
+  const terminal = booking ? isTerminalStatus(booking) : false;
+
+  useEffect(() => {
+    if (!token || terminal) return;
+    let cancelled = false;
+
+    const tick = async () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+
+      try {
+        const fresh = await getBookingByToken(token);
+        if (cancelled) return;
+
+        setBooking((prev) => {
+          if (!prev) return prev;
+          if (isTerminalStatus(prev)) return prev;
+          if (bookingSignature(fresh) === bookingSignature(prev)) return prev;
+          setJustUpdated(true);
+          return fresh;
+        });
+      } catch { /* silent */ }
+    };
+
+    const id = setInterval(tick, POLL_INTERVAL_MS);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [token, terminal]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,18 +259,25 @@ function BookingStatusInner() {
     }
   };
 
-  const reset = () => { setBooking(null); setError(''); setResendMsg(''); setView('form'); };
+  const reset = () => {
+    setBooking(null);
+    setError('');
+    setResendMsg('');
+    setJustUpdated(false);
+    setView('form');
+  };
 
   const refresh = async () => {
     if (!booking) return;
-    setView('loading');
     try {
       const b = token
         ? await getBookingByToken(token)
         : await lookupBooking(booking.email, booking.booking_code);
-      setBooking(b);
-      setView('found');
-    } catch { setView('found'); }
+      if (bookingSignature(b) !== bookingSignature(booking)) {
+        setBooking(b);
+        setJustUpdated(true);
+      }
+    } catch { /* ignore */ }
   };
 
   return (
@@ -192,6 +303,7 @@ function BookingStatusInner() {
               <BookingCard
                 booking={booking} token={token}
                 onReset={reset} onRefresh={refresh}
+                justUpdated={justUpdated}
               />
             )}
           </div>
@@ -265,23 +377,47 @@ function LoadingView() {
   );
 }
 
-/* ══════════════════════════════════════════════════════════════
-   BOOKING CARD
-   ══════════════════════════════════════════════════════════════ */
+/* ══════════════════════════════════════════════════════════════ */
 
 function BookingCard({
-  booking, token, onReset, onRefresh,
+  booking, token, onReset, onRefresh, justUpdated,
 }: {
   booking: BookingStatus;
   token: string | null;
   onReset: () => void;
   onRefresh: () => void;
+  justUpdated: boolean;
 }) {
-  const [copied, setCopied]                     = useState(false);
+  const [copied, setCopied] = useState(false);
   const [showReturnBanner, setShowReturnBanner] = useState(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('paid') === '1';
   });
+
+  const [paymentStartDate, setPaymentStartDate] = useState<string>('');
+  const [settingsOnlineEnabled, setSettingsOnlineEnabled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/settings`);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        const startDate = data?.hostel_payment_start_date;
+        if (startDate && String(startDate).trim() !== '') {
+          setPaymentStartDate(String(startDate));
+        }
+
+        const online = data?.online_payments_enabled;
+        if (online === '1' || online === 'true' || online === true || online === 1) {
+          setSettingsOnlineEnabled(true);
+        } else if (online === '0' || online === 'false' || online === false || online === 0) {
+          setSettingsOnlineEnabled(false);
+        }
+      } catch { /* ignore */ }
+    })();
+  }, []);
 
   const copy = async () => {
     try {
@@ -292,13 +428,22 @@ function BookingCard({
   };
 
   const meta      = statusMeta(booking);
-  const isPaid    = booking.status === 'paid';
-  const isPending = booking.status === 'pending';
+  /* ── KEY FIX: a booking can be `status: pending` while
+        `payment_status: paid` (webhook lands before status flips).
+        Treat `payment_status === 'paid'` as authoritative for UI. ── */
+  const isPaid    = booking.status === 'paid' || booking.payment_status === 'paid';
+  const isPending = booking.status === 'pending' && !isPaid;
   const isExpired = booking.status === 'expired' || booking.is_expired;
+  const isCheckedOut = booking.checked_out === true;
+  const terminal  = isTerminalStatus(booking);
+
+  const onlineEnabled =
+    booking.online_payments_enabled ??
+    settingsOnlineEnabled ??
+    false;
 
   const receiptToken = token ?? booking.access_token ?? '';
   const canDownload  = isPaid && !!booking.payment_confirmed_at && !!receiptToken;
-
   const pdfUrl = canDownload
     ? `${API_BASE}/bookings/${encodeURIComponent(receiptToken)}/receipt.pdf`
     : '';
@@ -306,8 +451,6 @@ function BookingCard({
     ? `/booking-status/receipt?token=${encodeURIComponent(receiptToken)}`
     : '';
 
-  /* Coverage — backend first, then client-side fallback.
-     Falls back to payment_amount / payment_months if rate is missing. */
   const coverage =
     booking.payment_coverage ??
     computeCoverage(
@@ -318,10 +461,29 @@ function BookingCard({
     );
 
   const currency = booking.payment_currency ?? 'MWK';
+  const hasReceipt = booking.payment_proof_uploaded === true;
 
-  const canPayNow   = isPending && !isExpired;
-  const showExpired = isPending && isExpired;
-  const canPayMore  = isPaid && !!receiptToken;
+  const showPayNow =
+    isPending &&
+    !isExpired &&
+    !isCheckedOut &&
+    onlineEnabled &&
+    !hasReceipt;
+
+  const showPayMore =
+    isPaid &&
+    !isCheckedOut &&
+    onlineEnabled &&
+    !!receiptToken;
+
+  const showManualFlow =
+    !isCheckedOut && (
+      !onlineEnabled ||
+      (hasReceipt && !isPaid)
+    );
+
+  const showExpired  = isPending && isExpired;
+  const showCheckOut = isCheckedOut;
 
   const roomLabel = booking.room
     ? `Room ${booking.room.room_number} · ${booking.room.room_type}`
@@ -329,9 +491,13 @@ function BookingCard({
       ? `Room #${booking.room_id}`
       : null;
 
+  const pendingCountdown = isPending && !isExpired
+    ? countdownLabel(booking.reserved_until, booking.hours_left)
+    : '';
+
   return (
     <div className="space-y-4">
-      {showReturnBanner && !isPaid && (
+      {showReturnBanner && !isPaid && onlineEnabled && !isCheckedOut && (
         <div className="card p-4 border-amber-200 bg-amber-50/60 flex items-start gap-3">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-amber-600 ring-1 ring-amber-200">
             <Clock className="h-4 w-4" />
@@ -349,7 +515,23 @@ function BookingCard({
         </div>
       )}
 
-      {isPaid && (
+      {showCheckOut && (
+        <div className="card p-4 border-slate-200 bg-slate-50/70 flex items-start gap-3">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-slate-600 ring-1 ring-slate-200">
+            <LogOut className="h-4 w-4" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-[13px] font-bold text-slate-900">You've been checked out</div>
+            <p className="text-[12px] text-slate-600 mt-0.5">
+              {booking.checkout_date
+                ? <>Your stay ended on <strong className="text-slate-800">{fmtDate(booking.checkout_date)}</strong>. Thanks for staying with us!</>
+                : 'Your stay has ended. Thanks for staying with us!'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isPaid && !isCheckedOut && (
         <div className="card p-4 border-emerald-200 bg-emerald-50/60 flex items-start gap-3">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-emerald-600 ring-1 ring-emerald-200">
             <CheckCircle2 className="h-4 w-4" />
@@ -379,7 +561,33 @@ function BookingCard({
               <div className={cn('text-[15px] font-extrabold', meta.text)}>{meta.label}</div>
               <div className="text-[12px] text-slate-600 mt-0.5">{meta.desc}</div>
             </div>
+            {!terminal && (
+              <div
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-white ring-1 ring-emerald-200 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-emerald-700"
+                title="Updates from admin show automatically"
+              >
+                <span className="relative flex h-1.5 w-1.5">
+                  <span
+                    className={cn(
+                      'absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75',
+                      justUpdated ? 'animate-ping' : 'animate-pulse',
+                    )}
+                  />
+                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
+                </span>
+                {justUpdated ? 'Updated' : 'Live'}
+              </div>
+            )}
           </div>
+
+          {pendingCountdown && (
+            <div className="mt-3 inline-flex items-center gap-2 rounded-lg bg-white ring-1 ring-amber-200 px-3 py-1.5">
+              <Clock className="h-3.5 w-3.5 text-amber-600" />
+              <span className="text-[12px] font-bold text-amber-800 tabular-nums">
+                {pendingCountdown}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="px-6 py-5 border-b border-slate-100 grid sm:grid-cols-2 gap-4">
@@ -422,25 +630,29 @@ function BookingCard({
             label="Move-in date"
             value={booking.check_in ? fmtDate(booking.check_in) : 'To be confirmed'}
           />
-          {booking.semester_name && (
+
+          {isCheckedOut && booking.checkout_date && (
             <DetailRow
-              icon={CalendarDays}
-              label="Semester"
-              value={
-                <span>
-                  <strong className="text-slate-800">{booking.semester_name}</strong>
-                  {booking.semester_start && booking.semester_end && (
-                    <>
-                      <br />
-                      <span className="text-[11px] text-slate-500">
-                        {fmtDate(booking.semester_start)} — {fmtDate(booking.semester_end)}
-                      </span>
-                    </>
-                  )}
-                </span>
-              }
+              icon={LogOut}
+              label="Checked out"
+              value={<strong className="text-slate-800">{fmtDate(booking.checkout_date)}</strong>}
             />
           )}
+
+          <DetailRow
+            icon={CalendarDays}
+            label="Semester"
+            value={
+              <div>
+                <strong className="text-slate-800">Current Semester</strong>
+                {paymentStartDate && (
+                  <span className="block text-[11px] text-slate-500 mt-0.5 font-normal">
+                    Payment starts {monthLabel(paymentStartDate)}
+                  </span>
+                )}
+              </div>
+            }
+          />
 
           {booking.payment_amount != null && (
             <DetailRow
@@ -463,13 +675,7 @@ function BookingCard({
             />
           )}
 
-          {/* ─── ALWAYS show balance row when paid ────────────────
-              Three states:
-                - has remaining balance → amber amount
-                - fully paid            → emerald "Fully paid"
-                - coverage missing      → soft hint + support link
-          */}
-          {isPaid && (
+          {isPaid && !isCheckedOut && (
             <DetailRow
               icon={Wallet}
               label="Balance to complete semester"
@@ -512,7 +718,27 @@ function BookingCard({
           <DetailRow icon={Mail} label="Email" value={booking.email} />
         </div>
 
-        {canPayNow && <PayNowBlock booking={booking} currency={currency} />}
+        {showPayNow && <PayNowBlock booking={booking} currency={currency} />}
+        {showPayMore && (
+          <PayMoreBlock
+            token={receiptToken}
+            currency={currency}
+            rate={coverage?.rate ?? booking.payment_rate ?? null}
+            semesterBalance={coverage?.semester_balance ?? null}
+            isSemesterPaid={coverage?.is_semester_paid ?? false}
+            hasCoverage={!!coverage}
+          />
+        )}
+
+        {showManualFlow && (
+          <ManualReceiptBlock
+            booking={booking}
+            token={receiptToken}
+            isPaid={isPaid}
+            currency={currency}
+            onRefresh={onRefresh}
+          />
+        )}
 
         {showExpired && (
           <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-rose-50/60 to-white">
@@ -523,7 +749,7 @@ function BookingCard({
               <div className="flex-1">
                 <div className="text-[15px] font-bold text-slate-900">Reservation expired</div>
                 <p className="text-[12px] text-slate-600 mt-0.5 leading-relaxed">
-                  The 24-hour hold passed without payment, so the bed was released.
+                  The hold passed without payment, so the bed was released.
                   Browse hostels to make a new reservation.
                 </p>
                 <Link href="/hostels" className="btn-primary mt-3 inline-flex !py-2 !text-[13px]">
@@ -532,17 +758,6 @@ function BookingCard({
               </div>
             </div>
           </div>
-        )}
-
-        {canPayMore && (
-          <PayMoreBlock
-            token={receiptToken}
-            currency={currency}
-            rate={coverage?.rate ?? booking.payment_rate ?? null}
-            semesterBalance={coverage?.semester_balance ?? null}
-            isSemesterPaid={coverage?.is_semester_paid ?? false}
-            hasCoverage={!!coverage}
-          />
         )}
 
         {canDownload && (
@@ -610,6 +825,8 @@ function PayNowBlock({ booking, currency }: { booking: BookingStatus; currency: 
     }
   };
 
+  const held = countdownLabel(booking.reserved_until, booking.hours_left);
+
   return (
     <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-emerald-50/40 to-white">
       <div className="flex items-start gap-3 mb-4">
@@ -623,9 +840,7 @@ function PayNowBlock({ booking, currency }: { booking: BookingStatus; currency: 
               <>Pay <strong className="text-slate-900">{money(booking.payment_amount)} {currency}</strong> to confirm. </>
             )}
             Room held for{' '}
-            <strong className="text-amber-700">
-              {booking.reserved_until ? fmtCountdown(booking.reserved_until) : `${booking.hours_left ?? 0}h`}
-            </strong>.
+            <strong className="text-amber-700 tabular-nums">{held || '—'}</strong>.
           </p>
         </div>
       </div>
@@ -780,8 +995,338 @@ function PayMoreBlock({
 
 /* ──────────────────────────────────────────────────────────── */
 
+function ManualReceiptBlock({
+  booking, token, isPaid, currency, onRefresh,
+}: {
+  booking: BookingStatus;
+  token: string;
+  isPaid: boolean;
+  currency: string;
+  onRefresh: () => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [file, setFile]       = useState<File | null>(null);
+  const [note, setNote]       = useState('');
+  const [amount, setAmount]   = useState<number | ''>('');
+  const [busy, setBusy]       = useState(false);
+  const [error, setError]     = useState('');
+  const [success, setSuccess] = useState('');
+
+  const topUps = (booking.top_up_requests ?? []);
+  const pendingTopUps = topUps.filter((t) => t.status === 'pending');
+
+  const uploadInitial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(''); setSuccess('');
+    if (!file) { setError('Please choose a file.'); return; }
+    setBusy(true);
+    try {
+      await uploadReceipt(token, file, note, undefined);
+      setSuccess('Receipt uploaded. An admin will confirm your booking shortly.');
+      setFile(null); setNote('');
+      if (fileRef.current) fileRef.current.value = '';
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.response?.data?.error ?? 'Upload failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadTopUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(''); setSuccess('');
+    if (!file) { setError('Please choose a file.'); return; }
+    if (typeof amount !== 'number' || amount < 1000) {
+      setError('Minimum top-up is 1,000.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await uploadReceipt(token, file, note, amount);
+      setSuccess('Top-up receipt submitted. An admin will verify it shortly.');
+      setFile(null); setNote(''); setAmount('');
+      if (fileRef.current) fileRef.current.value = '';
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.response?.data?.error ?? 'Upload failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!isPaid && !booking.payment_proof_uploaded) {
+    return (
+      <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-amber-50/60 to-white">
+        <div className="flex items-start gap-3 mb-4">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
+            <Upload className="h-5 w-5" />
+          </div>
+          <div className="flex-1">
+            <div className="text-[15px] font-bold text-slate-900">Upload your payment receipt</div>
+            <p className="text-[12px] text-slate-600 mt-0.5">
+              Bank transfer / mobile money. Upload a photo or PDF of the receipt —
+              an admin will confirm your booking.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={uploadInitial} className="space-y-3">
+          <div>
+            <label className="label">Receipt file (JPG, PNG, PDF, WEBP · max 5 MB)</label>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="block w-full text-[12px] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-[12px] file:font-bold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200"
+              disabled={busy}
+            />
+            {file && (
+              <div className="mt-1.5 text-[11px] text-slate-500">
+                {file.name} · {Math.round(file.size / 1024)} KB
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="label">Note (optional)</label>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="e.g. Paid via TNM Mpamba, ref 12345"
+              className="input"
+              disabled={busy}
+            />
+          </div>
+
+          {error && (
+            <div className="flex gap-2 items-start rounded-xl bg-rose-50 border border-rose-100 p-3 text-sm text-rose-700">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" /><div>{error}</div>
+            </div>
+          )}
+          {success && (
+            <div className="flex gap-2 items-start rounded-xl bg-emerald-50 border border-emerald-100 p-3 text-sm text-emerald-700">
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" /><div>{success}</div>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy}
+            className={cn('btn-primary w-full !py-3 !text-[13.5px] !bg-amber-600 hover:!bg-amber-500', busy && 'opacity-70')}
+          >
+            {busy ? <><Loader2 className="h-4 w-4 animate-spin" /> Uploading…</>
+                  : <><Upload className="h-4 w-4" /> Upload receipt</>}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (!isPaid && booking.payment_proof_uploaded) {
+    return (
+      <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-sky-50/60 to-white">
+        <div className="flex items-start gap-3 mb-3">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-100 text-sky-700">
+            <FileCheck2 className="h-5 w-5" />
+          </div>
+          <div className="flex-1">
+            <div className="text-[15px] font-bold text-slate-900">Receipt submitted — awaiting confirmation</div>
+            <p className="text-[12px] text-slate-600 mt-0.5">
+              An admin is reviewing your payment. You'll receive an email once confirmed.
+              This page updates automatically.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={uploadInitial} className="space-y-3 mt-3 pt-3 border-t border-sky-100">
+          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+            Need to replace the receipt?
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-[12px] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[12px] file:font-bold file:bg-white file:text-slate-700 file:ring-1 file:ring-slate-200 hover:file:bg-slate-50"
+            disabled={busy}
+          />
+          {file && (
+            <div className="text-[11px] text-slate-500">
+              {file.name} · {Math.round(file.size / 1024)} KB
+            </div>
+          )}
+          {error && (
+            <div className="flex gap-2 items-start rounded-xl bg-rose-50 border border-rose-100 p-3 text-sm text-rose-700">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" /><div>{error}</div>
+            </div>
+          )}
+          {success && (
+            <div className="flex gap-2 items-start rounded-xl bg-emerald-50 border border-emerald-100 p-3 text-sm text-emerald-700">
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" /><div>{success}</div>
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={busy || !file}
+            className={cn('btn-outline w-full !py-2.5 !text-[12.5px]', (!file || busy) && 'opacity-60')}
+          >
+            {busy ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Uploading…</>
+                  : <><RefreshCw className="h-3.5 w-3.5" /> Replace receipt</>}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-amber-50/60 to-white">
+      <div className="flex items-start gap-3 mb-4">
+        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
+          <Plus className="h-5 w-5" />
+        </div>
+        <div className="flex-1">
+          <div className="text-[15px] font-bold text-slate-900">Add another payment</div>
+          <p className="text-[12px] text-slate-600 mt-0.5">
+            Upload a receipt for an additional payment. An admin will verify
+            and update your balance.
+          </p>
+        </div>
+      </div>
+
+      {pendingTopUps.length > 0 && (
+        <div className="mb-4 rounded-xl bg-white border border-amber-200 p-3">
+          <div className="text-[11px] font-bold text-amber-800 uppercase tracking-wider mb-2">
+            Pending top-ups ({pendingTopUps.length})
+          </div>
+          <ul className="space-y-1.5">
+            {pendingTopUps.map((t) => (
+              <li key={t.id} className="flex items-center justify-between text-[12px]">
+                <span className="text-slate-700 font-semibold tabular-nums">
+                  {money(t.amount)} {currency}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                  <Clock className="h-2.5 w-2.5" /> Awaiting admin
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <form onSubmit={uploadTopUp} className="space-y-3">
+        <div>
+          <label className="label">Amount ({currency})</label>
+          <input
+            type="number" inputMode="numeric" min={1000} step={1000} required
+            className="input tabular-nums"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value === '' ? '' : Number(e.target.value))}
+            disabled={busy}
+            placeholder="e.g. 150000"
+          />
+        </div>
+        <div>
+          <label className="label">Receipt file</label>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-[12px] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-[12px] file:font-bold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200"
+            disabled={busy}
+          />
+          {file && (
+            <div className="mt-1.5 text-[11px] text-slate-500">
+              {file.name} · {Math.round(file.size / 1024)} KB
+            </div>
+          )}
+        </div>
+        <div>
+          <label className="label">Note (optional)</label>
+          <input
+            type="text"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="e.g. Second installment"
+            className="input"
+            disabled={busy}
+          />
+        </div>
+
+        {error && (
+          <div className="flex gap-2 items-start rounded-xl bg-rose-50 border border-rose-100 p-3 text-sm text-rose-700">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" /><div>{error}</div>
+          </div>
+        )}
+        {success && (
+          <div className="flex gap-2 items-start rounded-xl bg-emerald-50 border border-emerald-100 p-3 text-sm text-emerald-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" /><div>{success}</div>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={busy}
+          className={cn('btn-primary w-full !py-3 !text-[13.5px] !bg-amber-600 hover:!bg-amber-500', busy && 'opacity-70')}
+        >
+          {busy ? <><Loader2 className="h-4 w-4 animate-spin" /> Uploading…</>
+                : <><Upload className="h-4 w-4" /> Submit top-up receipt</>}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+async function uploadReceipt(
+  token: string,
+  file: File,
+  note: string,
+  amount?: number,
+): Promise<void> {
+  const fd = new FormData();
+  fd.append('file', file);
+  if (note.trim()) fd.append('note', note.trim());
+  if (typeof amount === 'number') fd.append('amount', String(amount));
+
+  const res = await fetch(
+    `${API_BASE}/hostel-bookings/${encodeURIComponent(token)}/payment-proof`,
+    { method: 'POST', body: fd },
+  );
+
+  if (!res.ok) {
+    let msg = 'Upload failed.';
+    try {
+      const j = await res.json();
+      msg = j.error || j.message || msg;
+    } catch { /* ignore */ }
+    const e: any = new Error(msg);
+    e.response = { data: { error: msg } };
+    throw e;
+  }
+}
+
+/* ──────────────────────────────────────────────────────────── */
+
 function statusMeta(booking: BookingStatus) {
-  if (booking.status === 'paid') {
+  if (booking.checked_out) {
+    return {
+      label: 'Checked out',
+      desc: booking.checkout_date
+        ? `Your stay ended on ${fmtDate(booking.checkout_date)}. Thanks for staying with us!`
+        : 'Your stay has ended. Thanks for staying with us!',
+      icon: LogOut,
+      bg: 'bg-slate-100',
+      text: 'text-slate-700',
+      ring: 'ring-slate-200',
+      iconColor: 'text-slate-500',
+    };
+  }
+
+  /* ── KEY FIX: treat payment_status === 'paid' the same as status. ── */
+  if (booking.status === 'paid' || booking.payment_status === 'paid') {
     return {
       label: 'Confirmed — payment received',
       desc: 'Your room is fully confirmed. See you on move-in day!',
@@ -808,10 +1353,11 @@ function statusMeta(booking: BookingStatus) {
       ring: 'ring-slate-200', iconColor: 'text-slate-500',
     };
   }
-  const h = booking.hours_left ?? 0;
+
+  const left = countdownLabel(booking.reserved_until, booking.hours_left);
   return {
     label: 'Reserved — awaiting payment',
-    desc: `Room held for ~${h} more hour${h === 1 ? '' : 's'}.`,
+    desc: left ? `Room held for ${left.toLowerCase()}.` : 'Complete payment to confirm your booking.',
     icon: Clock,
     bg: 'bg-amber-50', text: 'text-amber-700',
     ring: 'ring-amber-100', iconColor: 'text-amber-600',

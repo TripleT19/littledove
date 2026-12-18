@@ -10,6 +10,7 @@ use App\Models\Inquiry;
 use App\Models\Room;
 use App\Models\SiteSetting;
 use App\Services\NotificationService;
+use App\Support\Settings;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,9 +26,6 @@ class PaymentController extends Controller
         'api.charge.payment',
     ];
 
-    /* ══════════════════════════════════════════════════════════════════
-       INITIATE — POST /api/public/bookings/{inquiry}/pay
-       ══════════════════════════════════════════════════════════════════ */
     public function initiate(Request $request, Inquiry $inquiry)
     {
         if ($inquiry->type !== 'hostel') {
@@ -39,10 +37,25 @@ class PaymentController extends Controller
         if ($inquiry->payment_status !== 'pending' || $inquiry->isExpired()) {
             return response()->json(['error' => 'This booking is no longer available for payment.'], 422);
         }
+        if (!Settings::onlinePaymentsEnabled()) {
+            return response()->json([
+                'error' => 'Online payments are currently disabled. Please upload a payment receipt on the booking page instead.',
+            ], 422);
+        }
+        if ($inquiry->payment_proof_path && $inquiry->payment_status === 'pending') {
+            return response()->json([
+                'error' => 'You have already uploaded a payment receipt. An admin will confirm it shortly.',
+            ], 422);
+        }
 
         $secretKey = config('services.paychangu.secret_key');
         if (!$secretKey) {
-            return response()->json(['error' => 'Payment gateway is not configured.'], 500);
+            Log::error('PaymentController: PAYCHANGU_SECRET_KEY missing from config.', [
+                'inquiry_id' => $inquiry->id,
+            ]);
+            return response()->json([
+                'error' => 'Online payments are temporarily unavailable. Please reload the page — if the issue persists, contact support.',
+            ], 503);
         }
 
         $amount   = $this->resolveAmount($inquiry);
@@ -104,9 +117,6 @@ class PaymentController extends Controller
         return response()->json(['checkout_url' => $checkoutUrl, 'tx_ref' => $txRef]);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       PAY MORE — POST /api/public/bookings/{token}/pay-more
-       ══════════════════════════════════════════════════════════════════ */
     public function payMore(Request $request, string $token)
     {
         $data = $request->validate([
@@ -124,10 +134,20 @@ class PaymentController extends Controller
         if ($inquiry->payment_status !== 'paid') {
             return response()->json(['error' => 'Complete the initial payment first.'], 422);
         }
+        if (!Settings::onlinePaymentsEnabled()) {
+            return response()->json([
+                'error' => 'Online payments are currently disabled. Please upload a payment receipt on the booking page instead.',
+            ], 422);
+        }
 
         $secretKey = config('services.paychangu.secret_key');
         if (!$secretKey) {
-            return response()->json(['error' => 'Payment gateway is not configured.'], 500);
+            Log::error('PaymentController: PAYCHANGU_SECRET_KEY missing from config.', [
+                'inquiry_id' => $inquiry->id,
+            ]);
+            return response()->json([
+                'error' => 'Online payments are temporarily unavailable. Please reload the page — if the issue persists, contact support.',
+            ], 503);
         }
 
         $amount   = round((float) $data['amount'], 2);
@@ -179,7 +199,6 @@ class PaymentController extends Controller
             return response()->json(['error' => 'Payment gateway did not return a checkout URL.'], 500);
         }
 
-        /* Persist state — do NOT clobber existing processed_refs/attempts */
         $state = $inquiry->payment_payload ?? [];
         $state['top_up_refs'] = array_values(array_unique(array_merge(
             $state['top_up_refs'] ?? [],
@@ -192,18 +211,9 @@ class PaymentController extends Controller
             'payment_payload'   => $state,
         ]);
 
-        Log::info('PayChangu payMore initiated', [
-            'inquiry_id' => $inquiry->id,
-            'tx_ref'     => $txRef,
-            'amount'     => $amount,
-        ]);
-
         return response()->json(['checkout_url' => $checkoutUrl, 'tx_ref' => $txRef]);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       WEBHOOK — POST /api/public/paychangu/webhook
-       ══════════════════════════════════════════════════════════════════ */
     public function webhook(Request $request)
     {
         if ($request->isMethod('GET')) {
@@ -238,13 +248,6 @@ class PaymentController extends Controller
             ?? data_get($data, 'data.reference')
             ?? null;
 
-        Log::info('PayChangu webhook received', [
-            'tx_ref' => $txRef,
-            'status' => $status,
-            'event'  => $eventType,
-            'amount' => $data['amount'] ?? data_get($data, 'data.amount'),
-        ]);
-
         $eventIsAcceptable =
             $eventType === null
             || in_array($eventType, self::ACCEPTED_EVENT_TYPES, true);
@@ -272,7 +275,6 @@ class PaymentController extends Controller
                 'inquiry_id' => $inquiry->id,
                 'tx_ref'     => $txRef,
                 'error'      => $e->getMessage(),
-                'trace'      => $e->getTraceAsString(),
             ]);
             return response()->json(['status' => 'error', 'message' => $e->getMessage()], 500);
         }
@@ -280,9 +282,6 @@ class PaymentController extends Controller
         return response()->json(['status' => 'success']);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       VERIFY — GET /api/public/bookings/{token}/verify
-       ══════════════════════════════════════════════════════════════════ */
     public function verify(string $token)
     {
         $inquiry = Inquiry::with(['hostel', 'room'])
@@ -319,9 +318,6 @@ class PaymentController extends Controller
         ]);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       RECEIPT — GET /api/public/bookings/{token}/receipt
-       ══════════════════════════════════════════════════════════════════ */
     public function receipt(string $token)
     {
         $inquiry = Inquiry::with(['hostel', 'room'])
@@ -368,25 +364,20 @@ class PaymentController extends Controller
             'operator'       => $operator,
             'transaction_id' => $transId,
             'payments'       => $payments,
-
             'customer' => [
                 'name'  => $inquiry->full_name,
                 'email' => $inquiry->email,
                 'phone' => $inquiry->phone,
             ],
-
             'hostel' => $inquiry->hostel ? [
                 'name'   => $inquiry->hostel->name,
                 'campus' => $inquiry->hostel->campus ?? null,
             ] : null,
-
             'room' => $inquiry->room ? [
                 'number' => $inquiry->room->room_number,
                 'type'   => $inquiry->room->room_type,
             ] : null,
-
             'start_month' => $inquiry->semester_start?->toDateString(),
-
             'site' => $contact,
         ]);
     }
@@ -413,29 +404,17 @@ class PaymentController extends Controller
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       MARK AS PAID — the CORE
-       ─────────────────────────────────────────────────────────────────
-       1. DB transaction FIRST (payment_amount, ledger, occupancy)
-       2. Email outside the txn
-       3. Notifications outside the txn — always, regardless of email
-          or allocation success
+       MARK AS PAID — the CORE (FIXED: single ledger write per payment)
        ══════════════════════════════════════════════════════════════════ */
     private function markAsPaid(Inquiry $inquiry, float $amount, array $payload = [], string $txRef = ''): void
     {
-        if ($amount <= 0) {
-            Log::warning('markAsPaid: amount <= 0', [
-                'inquiry_id' => $inquiry->id,
-                'tx_ref'     => $txRef,
-            ]);
-            return;
-        }
+        if ($amount <= 0) return;
 
-        $isTopUp    = false;
-        $committed  = false;
-        $fresh      = null;
-        $processed  = false;
+        $isTopUp   = false;
+        $committed = false;
+        $fresh     = null;
+        $processed = false;
 
-        /* ══ PHASE 1: DB TRANSACTION ══════════════════════════ */
         try {
             DB::transaction(function () use (
                 $inquiry, $amount, $payload, $txRef,
@@ -447,13 +426,7 @@ class PaymentController extends Controller
                 $state         = $fresh->payment_payload ?? [];
                 $processedRefs = $state['processed_refs'] ?? [];
 
-                if ($txRef && in_array($txRef, $processedRefs, true)) {
-                    Log::info('markAsPaid: tx_ref already processed', [
-                        'inquiry_id' => $fresh->id,
-                        'tx_ref'     => $txRef,
-                    ]);
-                    return;
-                }
+                if ($txRef && in_array($txRef, $processedRefs, true)) return;
 
                 $isTopUp   = $fresh->payment_status === 'paid';
                 $oldAmount = (float) ($fresh->payment_amount ?? 0);
@@ -483,6 +456,7 @@ class PaymentController extends Controller
                 if ($txRef) $state['last_ref'] = $txRef;
 
                 $updates = [
+                    'status'          => 'paid',
                     'payment_status'  => 'paid',
                     'payment_gateway' => 'paychangu',
                     'payment_amount'  => $newAmount,
@@ -497,42 +471,33 @@ class PaymentController extends Controller
                 }
 
                 $fresh->update($updates);
-
-                Log::info('markAsPaid: DB updated', [
-                    'inquiry_id' => $fresh->id,
-                    'is_top_up'  => $isTopUp,
-                    'old_amount' => $oldAmount,
-                    'new_amount' => $newAmount,
-                    'tx_ref'     => $txRef,
-                ]);
-
                 $fresh->refresh()->load(['hostel', 'room', 'hostelOccupancy']);
 
+                /* ── THE FIX ─────────────────────────────────────────
+                   Initial payment: tryAllocateOccupancy creates the
+                   occupancy AND records the ledger.
+
+                   Top-up: occupancy already exists; we extend the
+                   ledger ourselves with the top-up amount.
+
+                   Never both — that was the bug causing 2× entries.
+                ──────────────────────────────────────────────────── */
                 if (!$isTopUp) {
                     $this->tryAllocateOccupancy($fresh);
                     $fresh->refresh()->load(['hostel', 'room', 'hostelOccupancy']);
-                }
-
-                if ($occupancy = $fresh->hostelOccupancy) {
-                    $this->recordPaymentsAcrossMonths(
-                        $occupancy,
-                        $amount,
-                        $rate,
-                        $fresh->semester_start
-                            ? Carbon::parse($fresh->semester_start)->startOfMonth()
-                            : now()->startOfMonth(),
-                        $fresh,
-                        null,
-                    );
-                    Log::info('markAsPaid: ledger extended', [
-                        'inquiry_id'   => $fresh->id,
-                        'occupancy_id' => $occupancy->id,
-                        'amount'       => $amount,
-                    ]);
                 } else {
-                    Log::warning('markAsPaid: no occupancy — ledger NOT extended', [
-                        'inquiry_id' => $fresh->id,
-                    ]);
+                    if ($occupancy = $fresh->hostelOccupancy) {
+                        $this->recordPaymentsAcrossMonths(
+                            $occupancy,
+                            $amount,
+                            $rate,
+                            $occupancy->payment_start_date
+                                ? Carbon::parse($occupancy->payment_start_date)->startOfMonth()
+                                : (Settings::paymentStartMonth() ?? now()->startOfMonth()),
+                            $fresh,
+                            null,
+                        );
+                    }
                 }
 
                 $processed = true;
@@ -544,16 +509,12 @@ class PaymentController extends Controller
                 'inquiry_id' => $inquiry->id,
                 'tx_ref'     => $txRef,
                 'error'      => $e->getMessage(),
-                'trace'      => $e->getTraceAsString(),
             ]);
             throw $e;
         }
 
-        if (!$committed || !$processed || !$fresh) {
-            return;
-        }
+        if (!$committed || !$processed || !$fresh) return;
 
-        /* ══ PHASE 2: EMAIL ═══════════════════════════════════ */
         try {
             $coverage = $this->computeCoverage($fresh);
             Mail::to($fresh->email)->send(
@@ -566,10 +527,6 @@ class PaymentController extends Controller
                     siteContact: $this->siteContact(),
                 ),
             );
-            Log::info('markAsPaid: email sent', [
-                'inquiry_id' => $fresh->id,
-                'to'         => $fresh->email,
-            ]);
         } catch (\Throwable $e) {
             Log::error('markAsPaid: email failed', [
                 'inquiry_id' => $fresh->id,
@@ -577,8 +534,6 @@ class PaymentController extends Controller
             ]);
         }
 
-        /* ══ PHASE 3: NOTIFICATIONS ═══════════════════════════
-           Notify admins/coo/managers + outlet manager of the payment */
         try {
             $this->dispatchPaymentNotification($fresh, $amount, $isTopUp);
         } catch (\Throwable $e) {
@@ -589,9 +544,6 @@ class PaymentController extends Controller
         }
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       NOTIFY ADMINS + OUTLET MANAGERS OF HOSTEL PAYMENT
-       ══════════════════════════════════════════════════════════════════ */
     private function dispatchPaymentNotification(Inquiry $inquiry, float $amount, bool $isTopUp): void
     {
         $bookingRef  = $inquiry->booking_code ?? $inquiry->reference;
@@ -614,7 +566,6 @@ class PaymentController extends Controller
             'hostel_id'    => $inquiry->hostel_id,
         ];
 
-        /* Outlet-scoped managers + admin + coo */
         if ($outletId) {
             NotificationService::notifyManagersForOutlet(
                 (int) $outletId,
@@ -625,7 +576,6 @@ class PaymentController extends Controller
                 $data,
             );
         } else {
-            /* Fallback — no outlet, notify all admins/coo/managers */
             NotificationService::notifyRoles(
                 ['admin', 'coo', 'manager'],
                 'hostel.payment',
@@ -635,29 +585,17 @@ class PaymentController extends Controller
                 $data,
             );
         }
-
-        Log::info('Hostel payment notifications dispatched', [
-            'inquiry_id' => $inquiry->id,
-            'booking'    => $bookingRef,
-            'is_top_up'  => $isTopUp,
-        ]);
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       COVERAGE
-       ══════════════════════════════════════════════════════════════════ */
     private function computeCoverage(Inquiry $inquiry): ?array
     {
         $amount = (float) ($inquiry->payment_amount ?? 0);
-
-        $rate = $inquiry->room?->amount_per_bed_per_month
-            ? (float) $inquiry->room->amount_per_bed_per_month
-            : 0.0;
+        $rate   = $inquiry->room?->amount_per_bed_per_month
+            ? (float) $inquiry->room->amount_per_bed_per_month : 0.0;
 
         if ($rate <= 0 && $amount > 0 && $inquiry->payment_months) {
             $rate = round($amount / max(1, (int) $inquiry->payment_months), 2);
         }
-
         if ($amount <= 0 || $rate <= 0) return null;
 
         $full    = (int) floor($amount / $rate);
@@ -693,9 +631,6 @@ class PaymentController extends Controller
         return ($m === 5 || $m === 6) ? 3 : 4;
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       GATEWAY / LOOKUP
-       ══════════════════════════════════════════════════════════════════ */
     private function handleRedirect(Request $request)
     {
         $txRef      = (string) $request->query('tx_ref', '');
@@ -736,12 +671,6 @@ class PaymentController extends Controller
             $body   = $response->json();
             $status = data_get($body, 'data.status') ?? data_get($body, 'status');
 
-            Log::info('PayChangu verify result', [
-                'tx_ref' => $txRef,
-                'status' => $status,
-                'amount' => $body['amount'] ?? data_get($body, 'data.amount'),
-            ]);
-
             if ($status !== 'success') return;
 
             $confirmedAmount = (float) (
@@ -752,22 +681,17 @@ class PaymentController extends Controller
 
             $this->markAsPaid($inquiry, $confirmedAmount, is_array($body) ? $body : [], $txRef);
         } catch (\Throwable $e) {
-            Log::error("PayChangu verify failed: {$e->getMessage()}", [
-                'tx_ref' => $txRef,
-                'trace'  => $e->getTraceAsString(),
-            ]);
+            Log::error("PayChangu verify failed: {$e->getMessage()}", ['tx_ref' => $txRef]);
         }
     }
 
     private function findInquiryByTxRef(string $txRef): ?Inquiry
     {
-        /* 1. Primary reference */
         $inquiry = Inquiry::with(['hostel', 'room'])
             ->where('payment_reference', $txRef)
             ->first();
         if ($inquiry) return $inquiry;
 
-        /* 2. Any top-up ref */
         try {
             $inquiry = Inquiry::with(['hostel', 'room'])
                 ->whereJsonContains('payment_payload->top_up_refs', $txRef)
@@ -780,7 +704,6 @@ class PaymentController extends Controller
             ]);
         }
 
-        /* 3. Extract booking code from PC-{CODE}-XXX */
         if (preg_match('/^PC-([A-Z0-9]+)-/i', $txRef, $m)) {
             return Inquiry::with(['hostel', 'room'])
                 ->where('booking_code', strtoupper($m[1]))
@@ -791,9 +714,6 @@ class PaymentController extends Controller
         return null;
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       OCCUPANCY / LEDGER
-       ══════════════════════════════════════════════════════════════════ */
     private function tryAllocateOccupancy(Inquiry $inquiry): void
     {
         if ($inquiry->type !== 'hostel' || !$inquiry->room_id) return;
@@ -809,14 +729,9 @@ class PaymentController extends Controller
                 if (HostelOccupancy::where('inquiry_id', $inquiry->id)->exists()) return;
 
                 $active = $room->occupancies()->where('is_active', true)->count();
-                if ($active >= $room->capacity) {
-                    Log::warning('Allocation skipped: room full', ['inquiry_id' => $inquiry->id]);
-                    return;
-                }
+                if ($active >= $room->capacity) return;
 
-                $startMonth = $inquiry->semester_start
-                    ? Carbon::parse($inquiry->semester_start)->startOfMonth()
-                    : now()->startOfMonth();
+                $startMonth = Settings::paymentStartMonth() ?? now()->startOfMonth();
 
                 $checkIn = $inquiry->check_in
                     ? ($inquiry->check_in instanceof Carbon
@@ -837,6 +752,8 @@ class PaymentController extends Controller
                     'notes'                    => "Booked online · {$inquiry->booking_code}",
                 ]);
 
+                /* Records the initial payment ONCE. markAsPaid skips
+                   its own recordPayments call for initial payments. */
                 $this->recordPaymentsAcrossMonths(
                     $occupancy,
                     (float) $inquiry->payment_amount,
@@ -847,12 +764,6 @@ class PaymentController extends Controller
                 );
 
                 $this->syncRoomCounter($room->id);
-
-                Log::info('Allocation created', [
-                    'inquiry_id'   => $inquiry->id,
-                    'occupancy_id' => $occupancy->id,
-                    'room_id'      => $room->id,
-                ]);
             });
         } catch (\Throwable $e) {
             Log::error("Auto-allocation failed for inquiry {$inquiry->id}: {$e->getMessage()}");
@@ -908,10 +819,7 @@ class PaymentController extends Controller
                 ->sum('amount');
 
             $monthBalance = max(0, $rate - $alreadyPaid);
-            if ($monthBalance <= 0.009) {
-                $cursor->addMonth();
-                continue;
-            }
+            if ($monthBalance <= 0.009) { $cursor->addMonth(); continue; }
 
             $allocate = round(min($remaining, $monthBalance), 2);
 
@@ -932,9 +840,6 @@ class PaymentController extends Controller
         }
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       MISC
-       ══════════════════════════════════════════════════════════════════ */
     private function generateReceiptNumber(Inquiry $inquiry): string
     {
         $base      = sprintf('LD-%s-%s', now()->format('Y'), $inquiry->booking_code);

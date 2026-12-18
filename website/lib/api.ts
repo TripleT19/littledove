@@ -1,10 +1,12 @@
 import axios, { AxiosError } from 'axios';
-import type { CareerApplicationResult } from './types';
-import type { Career } from './types';
+
 import type {
+  CareerApplicationResult,
+  Career,
   OrderStatus,
   BookingResponse,
   BookingStatus,
+  HostelBookingPayload,
   HostelDetail,
   HostelSummary,
   MealPlanCafe,
@@ -16,28 +18,34 @@ import type {
   Testimonial,
 } from './types';
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    BASE URL
-   ─────────────────────────────────────────────────────────────
-   The base already includes /api/public, so every function below
-   passes a path WITHOUT the /public prefix.
-   ══════════════════════════════════════════════════════════════ */
 
-const BASE =
-  process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/public';
+   NEXT_PUBLIC_API_URL should point to:
+   http://localhost:8000/api/public
+
+   Do not add /public again to endpoint paths below.
+   ============================================================ */
+
+const BASE = (
+  process.env.NEXT_PUBLIC_API_URL ??
+  'http://localhost:8000/api/public'
+).replace(/\/+$/, '');
 
 export const api = axios.create({
   baseURL: BASE,
-  headers: { Accept: 'application/json' },
+  headers: {
+    Accept: 'application/json',
+  },
   timeout: 25000,
 });
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    RETRY HELPER
-   Retries once on network / 5xx errors. Never retries on 4xx.
-   ONLY use with GET endpoints and idempotent POST lookups —
-   NEVER on writes that create state.
-   ══════════════════════════════════════════════════════════════ */
+
+   Retries GET requests and safe lookup requests only.
+   Never use for booking creation, payments, uploads or writes.
+   ============================================================ */
 
 async function withRetry<T>(
   fn: () => Promise<T>,
@@ -45,178 +53,335 @@ async function withRetry<T>(
   delayMs = 400,
 ): Promise<T> {
   let lastErr: unknown;
+
   for (let i = 0; i < attempts; i++) {
     try {
       return await fn();
     } catch (err) {
       lastErr = err;
-      if (err instanceof AxiosError && err.response && err.response.status < 500) {
+
+      if (
+        err instanceof AxiosError &&
+        err.response &&
+        err.response.status < 500
+      ) {
         throw err;
       }
+
       if (i < attempts - 1) {
-        await new Promise((r) => setTimeout(r, delayMs));
+        await new Promise((resolve) =>
+          setTimeout(resolve, delayMs),
+        );
       }
     }
   }
+
   throw lastErr;
 }
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    HOSTELS
-   ══════════════════════════════════════════════════════════════ */
+   ============================================================ */
 
 export async function getHostels(): Promise<HostelSummary[]> {
   try {
     const hostels = await withRetry(() =>
-      api.get<HostelSummary[]>('/hostels').then((r) => r.data),
+      api
+        .get<HostelSummary[]>('/hostels')
+        .then((response) => response.data),
     );
+
     return Array.isArray(hostels) ? hostels : [];
   } catch {
     return [];
   }
 }
 
-export async function getHostel(slug: string): Promise<HostelDetail | null> {
-  if (!slug || slug === 'null' || slug === 'undefined') return null;
+export async function getHostel(
+  slug: string,
+): Promise<HostelDetail | null> {
+  if (
+    !slug ||
+    slug === 'null' ||
+    slug === 'undefined'
+  ) {
+    return null;
+  }
+
   try {
     const hostel = await withRetry(() =>
-      api.get<HostelDetail>(`/hostels/${slug}`).then((r) => r.data),
+      api
+        .get<HostelDetail>(
+          `/hostels/${encodeURIComponent(slug)}`,
+        )
+        .then((response) => response.data),
     );
+
     return hostel ?? null;
   } catch (err) {
-    if (err instanceof AxiosError && err.response?.status === 404) return null;
+    if (
+      err instanceof AxiosError &&
+      err.response?.status === 404
+    ) {
+      return null;
+    }
+
     throw err;
   }
 }
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    OUTLETS
-   ══════════════════════════════════════════════════════════════ */
+   ============================================================ */
 
 export async function getOutlets(): Promise<OutletSummary[]> {
   try {
     const outlets = await withRetry(() =>
-      api.get<OutletSummary[]>('/outlets').then((r) => r.data),
+      api
+        .get<OutletSummary[]>('/outlets')
+        .then((response) => response.data),
     );
+
     return Array.isArray(outlets) ? outlets : [];
   } catch {
     return [];
   }
 }
 
-export async function getOutlet(slug: string): Promise<OutletDetail | null> {
-  if (!slug || slug === 'null' || slug === 'undefined') return null;
+export async function getOutlet(
+  slug: string,
+): Promise<OutletDetail | null> {
+  if (
+    !slug ||
+    slug === 'null' ||
+    slug === 'undefined'
+  ) {
+    return null;
+  }
+
   try {
     const outlet = await withRetry(() =>
-      api.get<OutletDetail>(`/outlets/${slug}`).then((r) => r.data),
+      api
+        .get<OutletDetail>(
+          `/outlets/${encodeURIComponent(slug)}`,
+        )
+        .then((response) => response.data),
     );
+
     return outlet ?? null;
   } catch (err) {
-    if (err instanceof AxiosError && err.response?.status === 404) return null;
+    if (
+      err instanceof AxiosError &&
+      err.response?.status === 404
+    ) {
+      return null;
+    }
+
     throw err;
   }
 }
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    TESTIMONIALS
-   ══════════════════════════════════════════════════════════════ */
+   ============================================================ */
 
 export async function getTestimonials(): Promise<Testimonial[]> {
   try {
     const items = await withRetry(() =>
-      api.get<Testimonial[]>('/testimonials').then((r) => r.data),
+      api
+        .get<Testimonial[]>('/testimonials')
+        .then((response) => response.data),
     );
+
     return Array.isArray(items) ? items : [];
   } catch {
     return [];
   }
 }
 
-/* ══════════════════════════════════════════════════════════════
-   PUBLIC WRITES (never retried)
-   ══════════════════════════════════════════════════════════════ */
+/* ============================================================
+   PUBLIC INQUIRIES
+   ============================================================ */
 
-export const submitInquiry = (payload: Record<string, any>) =>
-  api.post('/inquiries', payload).then((r) => r.data);
+export const submitInquiry = (
+  payload: Record<string, unknown>,
+) =>
+  api
+    .post('/inquiries', payload)
+    .then((response) => response.data);
+
+/* ============================================================
+   HOSTEL BOOKING CREATION
+   ============================================================ */
 
 export const submitHostelBooking = (
-  payload: Record<string, any>,
+  payload: HostelBookingPayload,
 ): Promise<BookingResponse> =>
-  api.post('/hostel-bookings', payload).then((r) => r.data);
+  api
+    .post<BookingResponse>(
+      '/hostel-bookings',
+      payload,
+    )
+    .then((response) => response.data);
 
-export const submitMealPlanInquiry = (payload: Record<string, any>) =>
-  api.post('/meal-plan-inquiry', payload).then((r) => r.data);
+/* ============================================================
+   MANUAL PAYMENT PROOF UPLOAD
+   ============================================================ */
 
-/* ══════════════════════════════════════════════════════════════
+export const uploadPaymentProof = (
+  token: string,
+  file: File,
+  note?: string,
+): Promise<{
+  message: string;
+  status: string;
+}> => {
+  const formData = new FormData();
+
+  formData.append('file', file);
+
+  if (note?.trim()) {
+    formData.append('note', note.trim());
+  }
+
+  return api
+    .post<{
+      message: string;
+      status: string;
+    }>(
+      `/hostel-bookings/${encodeURIComponent(token)}/payment-proof`,
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      },
+    )
+    .then((response) => response.data);
+};
+
+/* ============================================================
+   MEAL PLAN INQUIRIES
+   ============================================================ */
+
+export const submitMealPlanInquiry = (
+  payload: Record<string, unknown>,
+) =>
+  api
+    .post('/meal-plan-inquiry', payload)
+    .then((response) => response.data);
+
+/* ============================================================
    BOOKING LOOKUP
-   ══════════════════════════════════════════════════════════════ */
+   ============================================================ */
 
 export const lookupBooking = (
   email: string,
   code: string,
 ): Promise<BookingStatus> =>
-  api.post('/hostel-bookings/lookup', { email, code }).then((r) => r.data);
+  api
+    .post<BookingStatus>(
+      '/hostel-bookings/lookup',
+      {
+        email,
+        code,
+      },
+    )
+    .then((response) => response.data);
 
-export const getBookingByToken = (token: string): Promise<BookingStatus> =>
+export const getBookingByToken = (
+  token: string,
+): Promise<BookingStatus> =>
   withRetry(() =>
     api
-      .get<BookingStatus>(`/hostel-bookings/t/${encodeURIComponent(token)}`)
-      .then((r) => r.data),
+      .get<BookingStatus>(
+        `/hostel-bookings/t/${encodeURIComponent(token)}`,
+      )
+      .then((response) => response.data),
   );
 
-export const resendBookingEmail = (email: string) =>
-  api.post('/hostel-bookings/resend', { email }).then((r) => r.data);
+export const resendBookingEmail = (
+  email: string,
+) =>
+  api
+    .post('/hostel-bookings/resend', { email })
+    .then((response) => response.data);
 
-/* ══════════════════════════════════════════════════════════════
-   HOSTEL PAYMENT
-   ══════════════════════════════════════════════════════════════ */
+/* ============================================================
+   HOSTEL PAYMENTS
+   ============================================================ */
 
 export const initiateBookingPayment = (
   inquiryId: number,
-): Promise<{ checkout_url: string; tx_ref: string }> =>
-  api.post(`/bookings/${inquiryId}/pay`).then((r) => r.data);
+): Promise<{
+  checkout_url: string;
+  tx_ref: string;
+}> =>
+  api
+    .post(
+      `/bookings/${inquiryId}/pay`,
+    )
+    .then((response) => response.data);
 
 export const payMoreOnBooking = (
   token: string,
   amount: number,
-): Promise<{ checkout_url: string; tx_ref: string }> =>
+): Promise<{
+  checkout_url: string;
+  tx_ref: string;
+}> =>
   api
-    .post(`/bookings/${encodeURIComponent(token)}/pay-more`, { amount })
-    .then((r) => r.data);
+    .post(
+      `/bookings/${encodeURIComponent(token)}/pay-more`,
+      { amount },
+    )
+    .then((response) => response.data);
 
-/* ══════════════════════════════════════════════════════════════
-   RECEIPT
-   ══════════════════════════════════════════════════════════════ */
+/* ============================================================
+   RECEIPTS
+   ============================================================ */
 
-export async function getReceipt(token: string): Promise<ReceiptData> {
+export async function getReceipt(
+  token: string,
+): Promise<ReceiptData> {
   return withRetry(() =>
     api
-      .get<ReceiptData>(`/bookings/${encodeURIComponent(token)}/receipt`)
-      .then((r) => r.data),
+      .get<ReceiptData>(
+        `/bookings/${encodeURIComponent(token)}/receipt`,
+      )
+      .then((response) => response.data),
   );
 }
 
-/* ══════════════════════════════════════════════════════════════
-   SITE SETTINGS
-   ══════════════════════════════════════════════════════════════ */
+/* ============================================================
+   PUBLIC SITE SETTINGS
+   ============================================================ */
 
-export async function getPublicSettings(): Promise<Record<string, string>> {
+export async function getPublicSettings(): Promise<
+  Record<string, string>
+> {
   try {
     const settings = await withRetry(() =>
-      api.get<Record<string, string>>('/settings').then((r) => r.data),
+      api
+        .get<Record<string, string>>('/settings')
+        .then((response) => response.data),
     );
-    return settings && typeof settings === 'object' ? settings : {};
+
+    return settings &&
+      typeof settings === 'object'
+      ? settings
+      : {};
   } catch {
     return {};
   }
 }
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    RESTAURANT ORDERING
-   ─────────────────────────────────────────────────────────────
-   pending (unpaid) → paid → taken → preparing → ready → completed
-                                  ↘ cancelled
-   ══════════════════════════════════════════════════════════════ */
+
+   pending (unpaid) → paid → taken → preparing
+   → ready → completed
+   ============================================================ */
 
 export const placeOrder = (payload: {
   outlet_id: number;
@@ -228,9 +393,18 @@ export const placeOrder = (payload: {
   customer_email: string;
   customer_phone: string;
   notes?: string;
-  items: Array<{ menu_item_id: number; quantity: number; notes?: string }>;
+  items: Array<{
+    menu_item_id: number;
+    quantity: number;
+    notes?: string;
+  }>;
 }): Promise<OrderStatus> =>
-  api.post('/restaurant-orders', payload).then((r) => r.data);
+  api
+    .post<OrderStatus>(
+      '/restaurant-orders',
+      payload,
+    )
+    .then((response) => response.data);
 
 export const lookupOrder = (
   email: string,
@@ -238,44 +412,62 @@ export const lookupOrder = (
 ): Promise<OrderStatus> =>
   withRetry(() =>
     api
-      .post<OrderStatus>('/restaurant-orders/lookup', {
-        email,
-        order_no: orderNo,
-      })
-      .then((r) => r.data),
+      .post<OrderStatus>(
+        '/restaurant-orders/lookup',
+        {
+          email,
+          order_no: orderNo,
+        },
+      )
+      .then((response) => response.data),
   );
 
-export const getOrderByToken = (token: string): Promise<OrderStatus> =>
+export const getOrderByToken = (
+  token: string,
+): Promise<OrderStatus> =>
   withRetry(() =>
     api
-      .get<OrderStatus>(`/restaurant-orders/t/${encodeURIComponent(token)}`)
-      .then((r) => r.data),
+      .get<OrderStatus>(
+        `/restaurant-orders/t/${encodeURIComponent(token)}`,
+      )
+      .then((response) => response.data),
   );
 
 export const initiateOrderPayment = (
   orderId: number,
-): Promise<{ checkout_url: string; tx_ref: string }> =>
-  api.post(`/restaurant-orders/${orderId}/pay`).then((r) => r.data);
+): Promise<{
+  checkout_url: string;
+  tx_ref: string;
+}> =>
+  api
+    .post(
+      `/restaurant-orders/${orderId}/pay`,
+    )
+    .then((response) => response.data);
 
-export const verifyOrderPayment = (token: string) =>
+export const verifyOrderPayment = (
+  token: string,
+) =>
   withRetry(() =>
     api
-      .get(`/restaurant-orders/t/${encodeURIComponent(token)}/verify`)
-      .then((r) => r.data),
+      .get(
+        `/restaurant-orders/t/${encodeURIComponent(token)}/verify`,
+      )
+      .then((response) => response.data),
   );
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    MEAL PLAN SUBSCRIPTIONS
-   ─────────────────────────────────────────────────────────────
-   Public self-service: browse cafés → pick a plan → pay → track
-   days remaining on /meal-plan-status.
-   ══════════════════════════════════════════════════════════════ */
+   ============================================================ */
 
 export async function getMealPlanCafes(): Promise<MealPlanCafe[]> {
   try {
     const items = await withRetry(() =>
-      api.get<MealPlanCafe[]>('/meal-plans').then((r) => r.data),
+      api
+        .get<MealPlanCafe[]>('/meal-plans')
+        .then((response) => response.data),
     );
+
     return Array.isArray(items) ? items : [];
   } catch {
     return [];
@@ -285,29 +477,54 @@ export async function getMealPlanCafes(): Promise<MealPlanCafe[]> {
 export async function getMealPlanCafe(
   slug: string,
 ): Promise<MealPlanCafe | null> {
-  if (!slug || slug === 'null' || slug === 'undefined') return null;
+  if (
+    !slug ||
+    slug === 'null' ||
+    slug === 'undefined'
+  ) {
+    return null;
+  }
+
   try {
     const cafe = await withRetry(() =>
-      api.get<MealPlanCafe>(`/meal-plans/${slug}`).then((r) => r.data),
+      api
+        .get<MealPlanCafe>(
+          `/meal-plans/${encodeURIComponent(slug)}`,
+        )
+        .then((response) => response.data),
     );
+
     return cafe ?? null;
   } catch (err) {
-    if (err instanceof AxiosError && err.response?.status === 404) return null;
+    if (
+      err instanceof AxiosError &&
+      err.response?.status === 404
+    ) {
+      return null;
+    }
+
     throw err;
   }
 }
 
-export const createMealPlanSubscription = (payload: {
-  outlet_id: number;
-  meal_type: MealType;
-  months: number;
-  start_date: string;
-  subscriber_name: string;
-  customer_email: string;
-  customer_phone: string;
-  notes?: string;
-}): Promise<MealPlanSubscription> =>
-  api.post('/meal-plans/subscribe', payload).then((r) => r.data);
+export const createMealPlanSubscription = (
+  payload: {
+    outlet_id: number;
+    meal_type: MealType;
+    months: number;
+    start_date: string;
+    subscriber_name: string;
+    customer_email: string;
+    customer_phone: string;
+    notes?: string;
+  },
+): Promise<MealPlanSubscription> =>
+  api
+    .post<MealPlanSubscription>(
+      '/meal-plans/subscribe',
+      payload,
+    )
+    .then((response) => response.data);
 
 export const getMealPlanSubscription = (
   token: string,
@@ -317,7 +534,7 @@ export const getMealPlanSubscription = (
       .get<MealPlanSubscription>(
         `/meal-plans/t/${encodeURIComponent(token)}`,
       )
-      .then((r) => r.data),
+      .then((response) => response.data),
   );
 
 export const lookupMealPlanSubscription = (
@@ -326,52 +543,91 @@ export const lookupMealPlanSubscription = (
 ): Promise<MealPlanSubscription> =>
   withRetry(() =>
     api
-      .post<MealPlanSubscription>('/meal-plans/lookup', { email, code })
-      .then((r) => r.data),
+      .post<MealPlanSubscription>(
+        '/meal-plans/lookup',
+        {
+          email,
+          code,
+        },
+      )
+      .then((response) => response.data),
   );
 
 export const initiateMealPlanPayment = (
   subscriptionId: number,
-): Promise<{ checkout_url: string; tx_ref: string }> =>
-  api.post(`/meal-plans/${subscriptionId}/pay`).then((r) => r.data);
+): Promise<{
+  checkout_url: string;
+  tx_ref: string;
+}> =>
+  api
+    .post(
+      `/meal-plans/${subscriptionId}/pay`,
+    )
+    .then((response) => response.data);
 
-export const verifyMealPlanPayment = (token: string) =>
+export const verifyMealPlanPayment = (
+  token: string,
+) =>
   withRetry(() =>
     api
-      .get(`/meal-plans/t/${encodeURIComponent(token)}/verify`)
-      .then((r) => r.data),
+      .get(
+        `/meal-plans/t/${encodeURIComponent(token)}/verify`,
+      )
+      .then((response) => response.data),
   );
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    CAREERS
-   ══════════════════════════════════════════════════════════════ */
+   ============================================================ */
 
 export async function getCareers(): Promise<Career[]> {
   try {
     const items = await withRetry(() =>
-      api.get<Career[]>('/careers').then((r) => r.data),
+      api
+        .get<Career[]>('/careers')
+        .then((response) => response.data),
     );
+
     return Array.isArray(items) ? items : [];
   } catch {
     return [];
   }
 }
 
-export async function getCareer(slug: string): Promise<Career | null> {
-  if (!slug || slug === 'null' || slug === 'undefined') return null;
+export async function getCareer(
+  slug: string,
+): Promise<Career | null> {
+  if (
+    !slug ||
+    slug === 'null' ||
+    slug === 'undefined'
+  ) {
+    return null;
+  }
+
   try {
     return await withRetry(() =>
-      api.get<Career>(`/careers/${slug}`).then((r) => r.data),
+      api
+        .get<Career>(
+          `/careers/${encodeURIComponent(slug)}`,
+        )
+        .then((response) => response.data),
     );
   } catch (err) {
-    if (err instanceof AxiosError && err.response?.status === 404) return null;
+    if (
+      err instanceof AxiosError &&
+      err.response?.status === 404
+    ) {
+      return null;
+    }
+
     throw err;
   }
 }
 
-/* ══════════════════════════════════════════════════════════════
+/* ============================================================
    CAREER APPLICATIONS
-   ══════════════════════════════════════════════════════════════ */
+   ============================================================ */
 
 export async function submitCareerApplication(
   careerId: number,
@@ -384,18 +640,51 @@ export async function submitCareerApplication(
     application_letter?: File | null;
   },
 ): Promise<CareerApplicationResult> {
-  const fd = new FormData();
-  fd.append('full_name', payload.full_name);
-  fd.append('email', payload.email);
-  fd.append('phone', payload.phone);
-  if (payload.cover_letter) fd.append('cover_letter', payload.cover_letter);
-  if (payload.cv) fd.append('cv', payload.cv);
-  if (payload.application_letter) fd.append('application_letter', payload.application_letter);
+  const formData = new FormData();
 
-  const { data } = await api.post<CareerApplicationResult>(
-    `/careers/${careerId}/apply`,
-    fd,
-    { headers: { 'Content-Type': 'multipart/form-data' } },
+  formData.append(
+    'full_name',
+    payload.full_name,
   );
-  return data;
+
+  formData.append(
+    'email',
+    payload.email,
+  );
+
+  formData.append(
+    'phone',
+    payload.phone,
+  );
+
+  if (payload.cover_letter) {
+    formData.append(
+      'cover_letter',
+      payload.cover_letter,
+    );
+  }
+
+  if (payload.cv) {
+    formData.append('cv', payload.cv);
+  }
+
+  if (payload.application_letter) {
+    formData.append(
+      'application_letter',
+      payload.application_letter,
+    );
+  }
+
+  const response =
+    await api.post<CareerApplicationResult>(
+      `/careers/${careerId}/apply`,
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      },
+    );
+
+  return response.data;
 }

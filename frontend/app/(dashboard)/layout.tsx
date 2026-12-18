@@ -14,6 +14,8 @@ import {
   Menu as MenuIcon, UserCircle, X, ChevronsLeft, ChevronsRight,
   ShieldCheck, Crown, UserCog, Receipt, Wallet, Bell, Globe,
   Briefcase, ChevronDown, Inbox,
+  // ── NEW ──────────────────────────────────────────────────
+  ClipboardCheck, Settings2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -25,7 +27,7 @@ type NavItem = {
   href: string;
   label: string;
   icon: React.ElementType;
-  badge?: 'admin';
+  badge?: 'admin' | 'new';
 };
 
 type NavGroup = {
@@ -61,8 +63,10 @@ const GROUPS: NavGroup[] = [
     key: 'services',
     label: 'Services',
     items: [
-      { href: '/hostels',  label: 'Hostels',  icon: Home },
-      { href: '/car-hire', label: 'Car Hire', icon: Car },
+      { href: '/hostels',          label: 'Hostels',          icon: Home },
+      // ── NEW ─────────────────────────────────────────────
+      { href: '/hostel-bookings',  label: 'Hostel Bookings',  icon: ClipboardCheck },
+      { href: '/car-hire',         label: 'Car Hire',         icon: Car },
     ],
   },
   {
@@ -86,7 +90,9 @@ const GROUPS: NavGroup[] = [
     key: 'admin',
     label: 'Administration',
     items: [
-      { href: '/users', label: 'Users', icon: Users, badge: 'admin' },
+      // ── NEW ─────────────────────────────────────────────
+      { href: '/payment-settings', label: 'Payment Settings', icon: Settings2, badge: 'admin' },
+      { href: '/users',            label: 'Users',            icon: Users,     badge: 'admin' },
     ],
   },
 ];
@@ -99,25 +105,27 @@ const NAV: Record<Role, string[]> = {
   admin: [
     '/dashboard', '/inquiries', '/reports', '/notifications',
     '/orders', '/subscriptions', '/daily-sheets', '/menu', '/inventory',
-    '/hostels', '/car-hire',
+    '/hostels', '/hostel-bookings', '/car-hire',
     '/invoices', '/expenses', '/ledger',
     '/website-content', '/careers',
-    '/users', '/profile',
+    '/payment-settings', '/users', '/profile',
   ],
   coo: [
     '/dashboard', '/inquiries', '/reports', '/notifications',
     '/orders', '/subscriptions', '/daily-sheets', '/menu', '/inventory',
-    '/hostels', '/car-hire',
+    '/hostels', '/hostel-bookings', '/car-hire',
     '/invoices', '/expenses', '/ledger',
     '/website-content', '/careers',
+    '/payment-settings',
     '/profile',
   ],
   manager: [
     '/dashboard', '/inquiries', '/reports', '/notifications',
     '/orders', '/subscriptions', '/daily-sheets', '/menu', '/inventory',
-    '/hostels', '/car-hire',
+    '/hostels', '/hostel-bookings', '/car-hire',
     '/invoices', '/expenses', '/ledger',
     '/website-content', '/careers',
+    '/payment-settings',
     '/profile',
   ],
   chef: [
@@ -156,6 +164,7 @@ function pageTitle(pathname: string): string {
     '/subscriptions':   'Meal Plans',
     '/invoices':        'Invoices',
     '/hostels':         'Hostels',
+    '/hostel-bookings': 'Hostel Bookings',      // ── NEW
     '/car-hire':        'Car Hire',
     '/menu':            'Menu Pricing',
     '/inventory':       'Inventory',
@@ -164,6 +173,7 @@ function pageTitle(pathname: string): string {
     '/reports':         'Reports',
     '/website-content': 'Website Content',
     '/careers':         'Careers',
+    '/payment-settings':'Payment Settings',     // ── NEW
     '/users':           'Manage Users',
     '/notifications':   'Notifications',
     '/profile':         'My Profile',
@@ -264,7 +274,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       const rawC = localStorage.getItem('ld_sidebar_collapsed');
       if (rawC === '1') setCollapsed(true);
 
-      /* Single expanded-group key (not a set) — accordion */
       const rawG = localStorage.getItem('ld_sidebar_expanded_group');
       if (rawG && typeof rawG === 'string' && rawG.length > 0) {
         setExpandedGroup(rawG);
@@ -280,9 +289,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     });
   }, []);
 
-  /* Clicking a group header:
-     - If it's already open → close it (all collapsed)
-     - If it's closed → open it and collapse everything else */
   const toggleGroup = useCallback((key: string) => {
     setExpandedGroup((prev) => {
       const next = prev === key ? null : key;
@@ -339,8 +345,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     [allowedList.join('|')],
   );
 
-  /* ── Auto-expand the group that contains the active page ──
-     Runs on navigation. Sets the active group as the only open one. */
+  /* ── Auto-expand the group that contains the active page ── */
   useEffect(() => {
     if (!user) return;
     const allowed = NAV[user.role] || ['/dashboard'];
@@ -368,7 +373,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const renderNavItems = () => {
     if (!user) {
-      /* Skeleton */
       return (
         <div className="space-y-1">
           {Array.from({ length: 6 }).map((_, i) => (
@@ -387,9 +391,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       );
     }
 
-    /* ══════════════════════════════════════════════════════════
-       ICON-ONLY MODE (collapsed sidebar) — groups are flat
-       ══════════════════════════════════════════════════════════ */
+    /* ── ICON-ONLY MODE ─────────────────────────────────── */
     if (collapsed) {
       return (
         <div className="space-y-0.5">
@@ -432,9 +434,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       );
     }
 
-    /* ══════════════════════════════════════════════════════════
-       GROUPED / ACCORDION MODE — only one group open at a time
-       ══════════════════════════════════════════════════════════ */
+    /* ── GROUPED / ACCORDION MODE ───────────────────────── */
     return (
       <div className="space-y-2">
         {filteredGroups.map((group) => {
@@ -461,7 +461,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               >
                 <span className="truncate flex items-center gap-1.5">
                   {group.label}
-                  {/* Dot indicating this collapsed group holds the active page */}
                   {hasActive && !isOpen && (
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
                   )}

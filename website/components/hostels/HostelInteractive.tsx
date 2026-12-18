@@ -121,7 +121,7 @@ function RoomCard({ room, onReserve }: { room: HostelRoom; onReserve: () => void
         </div>
       </div>
 
-      {/* Occupancy — anonymous dots, no names */}
+      {/* Occupancy */}
       <div className="mt-4">
         <div className="flex items-center justify-between mb-2">
           <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
@@ -156,7 +156,6 @@ function RoomCard({ room, onReserve }: { room: HostelRoom; onReserve: () => void
           )}
         </div>
 
-        {/* Progress bar */}
         <div className="mt-3 h-1.5 rounded-full bg-slate-100 overflow-hidden">
           <div
             className={cn(
@@ -209,7 +208,8 @@ function EmptyRooms({ hostelName }: { hostelName: string }) {
         All rooms are currently full
       </div>
       <p className="mt-2 text-sm text-slate-600 max-w-md mx-auto">
-        This hostel is fully booked. Send us a request and we&apos;ll notify you the moment a bed opens up.
+        This hostel is fully booked. Send us a request and we&apos;ll notify you
+        the moment a bed opens up.
       </p>
       <div className="mt-5 flex flex-wrap justify-center gap-2">
         <a

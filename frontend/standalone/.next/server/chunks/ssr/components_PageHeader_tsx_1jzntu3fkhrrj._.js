@@ -1,3 +1,0 @@
-module.exports=[71935,a=>{"use strict";var b=a.i(87924);a.s(["f",0,function({title:a,subtitle:c,action:d}){return(0,b.jsxs)("div",{className:"flex flex-wrap items-start justify-between gap-4 mb-6",children:[(0,b.jsxs)("div",{children:[(0,b.jsx)("h1",{className:"text-2xl font-bold tracking-tight text-slate-900",children:a}),c&&(0,b.jsx)("p",{className:"mt-1 text-sm text-slate-500",children:c})]}),d]})}])}];
-
-//# sourceMappingURL=components_PageHeader_tsx_1jzntu3fkhrrj._.js.map
