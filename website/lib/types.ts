@@ -251,6 +251,7 @@ export interface BookingStatus {
     id: number;
     name: string;
     slug: string;
+    gender?: 'male' | 'female' | 'mixed'; 
   } | null;
   room_id: number | null;
   room: {

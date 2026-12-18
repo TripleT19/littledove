@@ -65,6 +65,7 @@ Route::prefix('public')
         Route::get ('/hostel-bookings/t/{token}',             [PublicInquiryController::class, 'showBookingByToken']);
         Route::post('/hostel-bookings/resend',                [PublicInquiryController::class, 'resendBookingEmail']);
         Route::post('/hostel-bookings/{token}/payment-proof', [PublicPaymentProofController::class, 'upload']);
+        Route::post('/hostel-bookings/{token}/accept-rules', [PublicInquiryController::class, 'acceptRules']);
 
         Route::post('/inquiries',         [PublicInquiryController::class, 'store']);
         Route::post('/meal-plan-inquiry', [PublicInquiryController::class, 'mealPlan']);

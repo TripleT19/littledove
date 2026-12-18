@@ -9,7 +9,6 @@ use Illuminate\Http\Request;
 
 class SettingsController extends Controller
 {
-    /** GET /api/public/settings — the key/value map for the whole site */
     public function publicIndex()
     {
         $siteKeys = [
@@ -21,13 +20,15 @@ class SettingsController extends Controller
             'footer_description',
         ];
 
-        $site = SiteSetting::whereIn('key', $siteKeys)->pluck('value', 'key')->toArray();
+        $site    = SiteSetting::whereIn('key', $siteKeys)->pluck('value', 'key')->toArray();
         $payment = Settings::publicValues();
+
+        $payment['payments_gateway_configured'] =
+            (bool) config('services.paychangu.secret_key');
 
         return response()->json(array_merge($site, $payment));
     }
 
-    /** GET /api/(public/)admin/settings */
     public function adminIndex(Request $request)
     {
         $this->ensureAdmin($request);
@@ -46,7 +47,29 @@ class SettingsController extends Controller
             'payment_proof_whatsapp'    => 'sometimes|nullable|string|max:30',
             'booking_expiry_days'       => 'sometimes|integer|min:1|max:60',
             'admin_notification_email'  => 'sometimes|nullable|email|max:150',
-            'hostel_payment_start_date' => 'sometimes|nullable|date',   // ── CHANGE
+            'hostel_payment_start_date' => 'sometimes|nullable|date',
+
+            /* ── Payment account numbers ─────────────────────────── */
+            'payment_bank_name'            => 'sometimes|nullable|string|max:150',
+            'payment_bank_account_name'    => 'sometimes|nullable|string|max:150',
+            'payment_bank_account_number'  => 'sometimes|nullable|string|max:60',
+            'payment_airtel_money_number'  => 'sometimes|nullable|string|max:30',
+            'payment_airtel_money_name'    => 'sometimes|nullable|string|max:150',
+            'payment_mpamba_number'        => 'sometimes|nullable|string|max:30',
+            'payment_mpamba_name'          => 'sometimes|nullable|string|max:150',
+
+            /* ── Rules (JSON string) ─────────────────────────────── */
+            'hostel_rules' => ['sometimes', 'nullable', function ($attr, $value, $fail) {
+                if ($value === null || $value === '') return;
+                if (!is_string($value)) {
+                    $fail('hostel_rules must be a JSON string.');
+                    return;
+                }
+                $decoded = json_decode($value, true);
+                if (!is_array($decoded)) {
+                    $fail('hostel_rules must be valid JSON.');
+                }
+            }],
         ]);
 
         foreach ($data as $key => $value) {

@@ -15,7 +15,19 @@ class Settings
         'payment_proof_whatsapp'       => '',
         'booking_expiry_days'          => '7',
         'admin_notification_email'     => '',
-        'hostel_payment_start_date'    => '',   // ── CHANGE: YYYY-MM-DD, empty = unset
+        'hostel_payment_start_date'    => '',
+
+        /* ── Payment account numbers ─────────────────────────── */
+        'payment_bank_name'            => '',
+        'payment_bank_account_name'    => '',
+        'payment_bank_account_number'  => '',
+        'payment_airtel_money_number'  => '',
+        'payment_airtel_money_name'    => '',
+        'payment_mpamba_number'        => '',
+        'payment_mpamba_name'          => '',
+
+        /* ── Hostel rules (JSON array of {id,title,body}) ────── */
+        'hostel_rules'                 => '[]',
     ];
 
     public const PUBLIC_KEYS = [
@@ -25,7 +37,15 @@ class Settings
         'max_payment_months',
         'payment_proof_whatsapp',
         'booking_expiry_days',
-        'hostel_payment_start_date',              // ── CHANGE: expose to frontend
+        'hostel_payment_start_date',
+        'payment_bank_name',
+        'payment_bank_account_name',
+        'payment_bank_account_number',
+        'payment_airtel_money_number',
+        'payment_airtel_money_name',
+        'payment_mpamba_number',
+        'payment_mpamba_name',
+        'hostel_rules',
     ];
 
     public static function get(string $key, mixed $default = null): mixed
@@ -71,22 +91,11 @@ class Settings
         return max(1, (int) self::get('booking_expiry_days', '7'));
     }
 
-    /**
-     * ── CHANGE: Global payment start month (set by admin).
-     *
-     * Returns a Carbon instance anchored to the 1st of the month, or
-     * null if the admin hasn't set one. Every new booking / occupancy
-     * allocation uses this date for payment spreading.
-     */
     public static function paymentStartMonth(): ?Carbon
     {
         $raw = trim((string) self::get('hostel_payment_start_date', ''));
         if ($raw === '') return null;
-
-        try {
-            return Carbon::parse($raw)->startOfMonth();
-        } catch (\Throwable) {
-            return null;
-        }
+        try { return Carbon::parse($raw)->startOfMonth(); }
+        catch (\Throwable) { return null; }
     }
 }
