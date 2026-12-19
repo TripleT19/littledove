@@ -857,19 +857,35 @@ class PaymentController extends Controller
     private function siteContact(): array
     {
         try {
+            $keys = [
+                'company_name', 'company_tagline',
+                'contact_email', 'contact_phone', 'whatsapp_number',
+                'physical_address',
+                'logo_url', 'site_logo', 'company_logo', 'logo', 'logo_path',
+            ];
             $s = SiteSetting::query()
-                ->whereIn('key', ['company_name', 'contact_email', 'contact_phone', 'whatsapp_number'])
+                ->whereIn('key', $keys)
                 ->pluck('value', 'key')
                 ->all();
         } catch (\Throwable) {
             $s = [];
         }
 
+        $logo = $s['logo_url']
+            ?? $s['site_logo']
+            ?? $s['company_logo']
+            ?? $s['logo']
+            ?? $s['logo_path']
+            ?? '';
+
         return [
             'name'     => $s['company_name'] ?? config('app.name', 'Little Dove Investments'),
+            'tagline'  => $s['company_tagline'] ?? '',
             'email'    => $s['contact_email'] ?? config('mail.from.address', 'hello@example.com'),
             'phone'    => $s['contact_phone'] ?? '',
             'whatsapp' => $s['whatsapp_number'] ?? '',
+            'address'  => $s['physical_address'] ?? '',
+            'logo'     => $logo,
         ];
     }
 

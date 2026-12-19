@@ -114,6 +114,13 @@ interface PaymentDetails {
   mpamba_icon: string;
 }
 
+interface SiteInfo {
+  name: string;
+  email: string;
+  phone: string;
+  logo: string;
+}
+
 interface Settings {
   online: boolean;
   gatewayConfigured: boolean;
@@ -125,6 +132,7 @@ interface Settings {
   rules: HostelRule[];
   details: PaymentDetails;
   paymentStartDate: string;
+  site: SiteInfo;
 }
 
 const FALLBACK_SETTINGS: Settings = {
@@ -149,6 +157,12 @@ const FALLBACK_SETTINGS: Settings = {
     mpamba_icon: '',
   },
   paymentStartDate: '',
+  site: {
+    name: 'Little Dove Investments',
+    email: '',
+    phone: '',
+    logo: '',
+  },
 };
 
 /* ============================================================
@@ -195,6 +209,15 @@ function parseRules(raw: any): HostelRule[] {
   return [];
 }
 
+function firstString(...values: unknown[]): string {
+  for (const v of values) {
+    if (v === undefined || v === null) continue;
+    const s = String(v).trim();
+    if (s) return s;
+  }
+  return '';
+}
+
 function parseSettings(raw: any): Settings {
   const minMonths = parsePositiveNumber(
     raw?.min_payment_months,
@@ -208,6 +231,8 @@ function parseSettings(raw: any): Settings {
 
   const adminOnline       = parseBool(raw?.online_payments_enabled, FALLBACK_SETTINGS.online);
   const gatewayConfigured = parseBool(raw?.payments_gateway_configured, false);
+
+  const siteRaw = raw?.site ?? {};
 
   return {
     online: adminOnline,
@@ -239,6 +264,37 @@ function parseSettings(raw: any): Settings {
       mpamba_icon:         String(raw?.payment_mpamba_icon ?? ''),
     },
     paymentStartDate: String(raw?.hostel_payment_start_date ?? '').trim(),
+    site: {
+      name: firstString(
+        raw?.site_name,
+        raw?.brand_name,
+        raw?.company_name,
+        siteRaw?.name,
+        'Little Dove Investments',
+      ),
+      email: firstString(
+        raw?.site_email,
+        raw?.contact_email,
+        raw?.email,
+        siteRaw?.email,
+        '',
+      ),
+      phone: firstString(
+        raw?.site_phone,
+        raw?.contact_phone,
+        raw?.phone,
+        siteRaw?.phone,
+        '',
+      ),
+      logo: firstString(
+        raw?.site_logo,
+        raw?.logo_url,
+        raw?.logo,
+        siteRaw?.logo,
+        siteRaw?.logo_url,
+        '',
+      ),
+    },
   };
 }
 
@@ -425,40 +481,165 @@ function createWhatsAppUrl(message: string, phone: string): string | null {
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
-function buildRulesHtml(rules: HostelRule[], hostelName: string): string {
+function buildRulesHtml(
+  rules: HostelRule[],
+  hostelName: string,
+  site: SiteInfo,
+): string {
   const escape = (s: string) =>
     s.replace(/[&<>"']/g, (c) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string),
     );
 
-  const safeName = escape(hostelName);
+  const safeHostel  = escape(hostelName);
+  const safeSite    = escape(site.name || 'Little Dove Investments');
+  const safeEmail   = escape(site.email || '');
+  const safePhone   = escape(site.phone || '');
+  const logoUrl     = site.logo ? resolveIconUrl(site.logo) : '';
+  const safeLogo    = escape(logoUrl);
+  const year        = new Date().getFullYear();
+
+  const logoHtml = safeLogo
+    ? `<img src="${safeLogo}" alt="${safeSite}" class="logo" />`
+    : `<div class="logo-fallback">${safeSite.charAt(0).toUpperCase()}</div>`;
+
+  const contactBits = [
+    safePhone ? `<span class="contact-bit"><span class="dot">☎</span> ${safePhone}</span>` : '',
+    safeEmail ? `<span class="contact-bit"><span class="dot">✉</span> ${safeEmail}</span>` : '',
+  ].filter(Boolean).join('<span class="sep">·</span>');
+
+  const footerBits = [
+    safePhone ? safePhone : '',
+    safeEmail ? safeEmail : '',
+  ].filter(Boolean).join(' · ');
+
+  const rulesHtml = rules
+    .map(
+      (r, i) =>
+        `<section class="rule"><h2><span class="num">${i + 1}.</span> ${escape(r.title)}</h2><p>${escape(r.body)}</p></section>`,
+    )
+    .join('');
 
   return `<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Hostel Rules — ${safeName}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hostel Rules — ${safeHostel}</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-           max-width: 780px; margin: 40px auto; padding: 0 24px; color: #111; line-height: 1.6; }
-    h1 { font-size: 22px; margin-bottom: 8px; }
-    .meta { color: #666; font-size: 12px; margin-bottom: 24px; }
-    h2 { font-size: 15px; margin-top: 20px; }
-    p { white-space: pre-wrap; }
-    @media print { body { margin: 0; } }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      max-width: 820px; margin: 40px auto; padding: 0 24px 40px;
+      color: #0f172a; line-height: 1.65; background: #ffffff;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    .doc-header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; flex-wrap: wrap;
+      padding-bottom: 20px; margin-bottom: 28px;
+      border-bottom: 3px solid #0ea5e9;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .logo {
+      height: 56px; width: 56px; object-fit: contain;
+      border-radius: 12px; background: #f1f5f9; padding: 6px;
+      border: 1px solid #e2e8f0;
+    }
+    .logo-fallback {
+      display: grid; place-items: center;
+      height: 56px; width: 56px; border-radius: 12px;
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      color: #ffffff; font-weight: 800; font-size: 22px;
+    }
+    .brand-text .brand-name {
+      font-size: 18px; font-weight: 800; color: #0f172a;
+      letter-spacing: -0.01em;
+    }
+    .brand-text .brand-tagline {
+      font-size: 10.5px; font-weight: 700; color: #0ea5e9;
+      text-transform: uppercase; letter-spacing: 0.18em; margin-top: 3px;
+    }
+    .brand-contact {
+      font-size: 12px; color: #475569; text-align: right; line-height: 1.9;
+      display: flex; flex-direction: column; align-items: flex-end;
+    }
+    .contact-bit { white-space: nowrap; }
+    .dot { color: #0ea5e9; font-weight: 700; }
+    .sep { color: #cbd5e1; margin: 0 6px; }
+    h1 {
+      font-size: 24px; font-weight: 800; margin: 0 0 6px;
+      letter-spacing: -0.02em; color: #0f172a;
+    }
+    .meta {
+      color: #64748b; font-size: 12.5px; margin-bottom: 26px;
+      padding: 10px 14px; border-radius: 10px;
+      background: #f8fafc; border: 1px solid #e2e8f0;
+    }
+    .rule {
+      padding: 14px 0; border-bottom: 1px solid #f1f5f9;
+    }
+    .rule:last-child { border-bottom: none; }
+    .rule h2 {
+      font-size: 15px; font-weight: 700; margin: 0 0 6px; color: #0f172a;
+      display: flex; align-items: baseline; gap: 8px;
+    }
+    .rule .num {
+      color: #0ea5e9; font-weight: 800; font-variant-numeric: tabular-nums;
+    }
+    .rule p {
+      margin: 0; white-space: pre-wrap; color: #334155; font-size: 13.5px;
+    }
+    footer {
+      margin-top: 34px; padding-top: 16px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 11px; color: #94a3b8; text-align: center; line-height: 1.8;
+    }
+    footer strong { color: #475569; }
+    @media print {
+      body { margin: 0; padding: 18px 22px; max-width: none; }
+      .doc-header { break-inside: avoid; }
+      .rule { break-inside: avoid; }
+    }
   </style>
 </head>
 <body>
-  <h1>Hostel Rules — ${safeName}</h1>
-  <div class="meta">These rules apply to ${safeName}. Please read them carefully before booking.</div>
-  ${rules.map((r, i) => `<h2>${i + 1}. ${escape(r.title)}</h2><p>${escape(r.body)}</p>`).join('')}
+  <header class="doc-header">
+    <div class="brand">
+      ${logoHtml}
+      <div class="brand-text">
+        <div class="brand-name">${safeSite}</div>
+        <div class="brand-tagline">Hostel Rules</div>
+      </div>
+    </div>
+    <div class="brand-contact">
+      ${contactBits || '<span class="contact-bit">Hostel Rules Document</span>'}
+    </div>
+  </header>
+
+  <main>
+    <h1>Hostel Rules — ${safeHostel}</h1>
+    <div class="meta">
+      These rules apply to ${safeHostel}. Please read them carefully before booking.
+    </div>
+    ${rulesHtml}
+  </main>
+
+  <footer>
+    <div><strong>${safeSite}</strong> · ${year}</div>
+    <div>${footerBits || ''}</div>
+  </footer>
 </body>
 </html>`;
 }
 
-function downloadRulesDocument(rules: HostelRule[], hostelName: string) {
+function downloadRulesDocument(
+  rules: HostelRule[],
+  hostelName: string,
+  site: SiteInfo,
+) {
   if (rules.length === 0) return;
-  const html = buildRulesHtml(rules, hostelName);
+  const html = buildRulesHtml(rules, hostelName, site);
   const w = window.open('', '_blank');
   if (!w) {
     alert('Please allow pop-ups to download the rules.');
@@ -466,7 +647,7 @@ function downloadRulesDocument(rules: HostelRule[], hostelName: string) {
   }
   w.document.write(html);
   w.document.close();
-  setTimeout(() => w.print(), 300);
+  setTimeout(() => w.print(), 400);
 }
 
 /* ============================================================
@@ -883,7 +1064,7 @@ export function BookingModal({
               setRulesAccepted={setRulesAccepted}
               onViewRules={() => setViewRules(true)}
               onDownloadRules={() =>
-                downloadRulesDocument(settings.rules, hostelName)
+                downloadRulesDocument(settings.rules, hostelName, settings.site)
               }
               onShowPaymentOptions={
                 hasPaymentDetails ? () => setShowPaymentOptions(true) : undefined
@@ -973,7 +1154,7 @@ export function BookingModal({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   onClick={() =>
-                    downloadRulesDocument(settings.rules, hostelName)
+                    downloadRulesDocument(settings.rules, hostelName, settings.site)
                   }
                   className="rounded-lg border border-slate-300 px-3 py-1.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
                 >
@@ -1112,19 +1293,12 @@ function FormPanel({
   const hasDetails = hasAnyDetails(details);
   const manualDetailsAvailable = !online && hasDetails;
 
-  /* ── Rules-read gate ────────────────────────────────────────
-     The checkbox cannot be ticked until the user has opened the
-     rules (viewed the modal OR downloaded/printed the PDF). */
   const [hasReadRules, setHasReadRules] = useState(false);
 
   const markRulesRead = () => {
     setHasReadRules(true);
   };
 
-  /* ── Check-in date default & floor ──────────────────────────
-     - Default value = payment start date (admin setting).
-     - `min` allows the default even if the start date is in
-       the past, otherwise uses today as floor. */
   const todayIso = new Date().toISOString().slice(0, 10);
   const minCheckInDate =
     paymentStartDate && paymentStartDate < todayIso
@@ -1401,7 +1575,6 @@ function FormPanel({
           </div>
         )}
 
-        {/* Manual payment accounts (hidden behind Show) */}
         {manualDetailsAvailable && (
           <section className="rounded-xl bg-slate-50 border border-slate-200 p-4">
             <div className="flex items-center justify-between gap-2">
@@ -1459,7 +1632,6 @@ function FormPanel({
             REQUIRED CONFIRMATIONS
           </div>
 
-          {/* Gender confirmation */}
           <div className="rounded-xl bg-white border border-slate-200 p-3 hover:border-sky-300 transition">
             <label className="flex items-start gap-3 cursor-pointer">
               <input
@@ -1488,7 +1660,6 @@ function FormPanel({
             </div>
           </div>
 
-          {/* Rules — must read before ticking */}
           {needsRules ? (
             <div
               className={cn(

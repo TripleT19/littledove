@@ -18,6 +18,9 @@ class SettingsController extends Controller
             'company_name', 'company_tagline', 'company_description',
             'facebook_url', 'instagram_url', 'twitter_url', 'tiktok_url',
             'footer_description',
+
+            /* ── Logo — try every common key the admin UI might use ── */
+            'logo_url', 'site_logo', 'company_logo', 'logo', 'logo_path',
         ];
 
         $site    = SiteSetting::whereIn('key', $siteKeys)->pluck('value', 'key')->toArray();

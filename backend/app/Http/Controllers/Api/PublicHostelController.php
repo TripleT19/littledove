@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Hostel;
 use App\Models\HostelOccupancy;
+use App\Models\Inquiry;
 use App\Models\Room;
 
 class PublicHostelController extends Controller
@@ -60,10 +61,10 @@ class PublicHostelController extends Controller
             'total_rooms'    => $stats['total_rooms'],
             'total_beds'     => $stats['total_beds'],
             'occupied_beds'  => $stats['occupied'],
+            'reserved_beds'  => $stats['reserved'],
             'available_beds' => $stats['available'],
             'from_price'     => $stats['from_price'],
 
-            /* Only the count — no names, no identities. */
             'total_occupants' => $stats['occupied'],
         ];
     }
@@ -88,15 +89,12 @@ class PublicHostelController extends Controller
                 'is_cover' => (bool) $img->is_cover,
             ])->all(),
 
-            /* Only rooms with at least one free bed. Full rooms are
-               omitted entirely. Each room carries only anonymous
-               occupancy counts — no names. */
             'rooms' => $this->availableRooms($h),
         ];
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       OCCUPANCY STATS — counts only, from hostel_occupancies
+       OCCUPANCY STATS — includes pending reservations in totals
        ══════════════════════════════════════════════════════════════════ */
 
     private function occupancyStats(Hostel $h): array
@@ -112,6 +110,10 @@ class PublicHostelController extends Controller
                 ->where('is_active', true)
                 ->count();
 
+        $reserved = empty($roomIds)
+            ? 0
+            : $this->pendingReservationsCount($roomIds);
+
         $fromPrice = $rooms
             ->pluck('amount_per_bed_per_month')
             ->filter(fn ($v) => $v !== null && (float) $v > 0)
@@ -121,26 +123,41 @@ class PublicHostelController extends Controller
             'total_rooms' => $totalRooms,
             'total_beds'  => $totalBeds,
             'occupied'    => $occupied,
-            'available'   => max(0, $totalBeds - $occupied),
+            'reserved'    => $reserved,
+            'available'   => max(0, $totalBeds - $occupied - $reserved),
             'from_price'  => $fromPrice !== null ? (float) $fromPrice : null,
         ];
     }
 
     /* ══════════════════════════════════════════════════════════════════
-       ROOMS — anonymous counts only
+       ROOMS — includes pending reservations so "reserved" is visible
        ══════════════════════════════════════════════════════════════════ */
 
     private function availableRooms(Hostel $h): array
     {
-        return $h->rooms()
+        $rooms = $h->rooms()
             ->withCount(['activeOccupancies as occupants_count'])
             ->orderBy('room_number')
             ->get()
+            /* Keep rooms with active < capacity. Rooms fully occupied by
+               active tenants are omitted entirely. Rooms fully reserved
+               by pending holds are still shown so the frontend can label
+               them "Reserved" (awaiting payment confirmation). */
             ->filter(fn (Room $r) => (int) $r->occupants_count < (int) $r->capacity)
-            ->values()
-            ->map(function (Room $r) {
+            ->values();
+
+        if ($rooms->isEmpty()) return [];
+
+        $pendingByRoom = $this->pendingReservationsByRoom($rooms->pluck('id')->all());
+
+        return $rooms
+            ->map(function (Room $r) use ($pendingByRoom) {
                 $active   = (int) $r->occupants_count;
+                $pending  = (int) ($pendingByRoom[$r->id] ?? 0);
                 $capacity = (int) $r->capacity;
+
+                $available = max(0, $capacity - $active - $pending);
+                $reserved  = $pending > 0;
 
                 return [
                     'id'               => (int) $r->id,
@@ -148,12 +165,15 @@ class PublicHostelController extends Controller
                     'room_type'        => (string) $r->room_type,
                     'capacity'         => $capacity,
                     'active_occupants' => $active,
-                    'available_beds'   => max(0, $capacity - $active),
+                    'pending_reservations' => $pending,
+                    'available_beds'   => $available,
+                    'is_reserved_full' => $reserved && $available <= 0,
                     'price_per_month'  => (float) $r->amount_per_bed_per_month,
 
-                    /* Anonymous per-bed occupancy map:
-                       true = occupied, false = free.
-                       The frontend uses this to render dots — no PII. */
+                    /* Anonymous per-bed occupancy map: true = occupied
+                       by an active tenant, false = not active. The frontend
+                       uses `pending_reservations` to render the reserved
+                       slots separately. */
                     'occupancy' => array_map(
                         fn (int $i) => $i < $active,
                         range(0, max(0, $capacity - 1)),
@@ -161,5 +181,54 @@ class PublicHostelController extends Controller
                 ];
             })
             ->all();
+    }
+
+    /* ══════════════════════════════════════════════════════════════════
+       PENDING RESERVATION COUNTS
+       ══════════════════════════════════════════════════════════════════ */
+
+    private function pendingReservationsCount(array $roomIds): int
+    {
+        if (empty($roomIds)) return 0;
+
+        return Inquiry::query()
+            ->whereIn('room_id', $roomIds)
+            ->where('type', 'hostel')
+            ->where('payment_status', 'pending')
+            ->whereIn('status', ['pending', 'awaiting_confirmation'])
+            ->where(function ($q) {
+                $q->where(fn ($x) =>
+                    $x->whereNotNull('reserved_until')->where('reserved_until', '>', now())
+                )->orWhere(fn ($x) =>
+                    $x->whereNull('reserved_until')
+                      ->whereNotNull('expires_at')
+                      ->where('expires_at', '>', now())
+                );
+            })
+            ->count();
+    }
+
+    private function pendingReservationsByRoom(array $roomIds): array
+    {
+        if (empty($roomIds)) return [];
+
+        return Inquiry::query()
+            ->whereIn('room_id', $roomIds)
+            ->where('type', 'hostel')
+            ->where('payment_status', 'pending')
+            ->whereIn('status', ['pending', 'awaiting_confirmation'])
+            ->where(function ($q) {
+                $q->where(fn ($x) =>
+                    $x->whereNotNull('reserved_until')->where('reserved_until', '>', now())
+                )->orWhere(fn ($x) =>
+                    $x->whereNull('reserved_until')
+                      ->whereNotNull('expires_at')
+                      ->where('expires_at', '>', now())
+                );
+            })
+            ->selectRaw('room_id, count(*) as cnt')
+            ->groupBy('room_id')
+            ->pluck('cnt', 'room_id')
+            ->toArray();
     }
 }
