@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Log;
 
 class InvoiceController extends Controller
 {
-    private const STARTING_NUMBER = 1286;
+    private const STARTING_NUMBER = 1285;
 
     private const BANK_DETAILS = [
         'bank_name'      => 'FDH Bank',
