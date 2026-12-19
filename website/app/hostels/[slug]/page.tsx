@@ -326,6 +326,7 @@ export default async function HostelDetailPage({
                 <HostelInteractive
                   hostelSlug={hostel.slug}
                   hostelName={hostel.name}
+                  hostelGender={hostel.gender}
                   rooms={rooms}
                 />
               ) : (
@@ -357,8 +358,12 @@ export default async function HostelDetailPage({
               )}
             </Block>
 
+            {/* ── HOUSE RULES — title includes the hostel name ── */}
             {hostel.house_rules && hostel.house_rules.length > 0 && (
-              <Block kicker="Rules" title="House rules">
+              <Block
+                kicker="Rules"
+                title={`House rules for ${hostel.name}`}
+              >
                 <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-5 sm:p-6">
                   <ul className="space-y-3">
                     {hostel.house_rules.map((rule, i) => (

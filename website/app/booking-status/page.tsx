@@ -8,7 +8,7 @@ import {
   Clock, XCircle, CalendarDays, BedDouble, Building2, Copy, Check,
   MessageCircle, CreditCard, Lock, ShieldCheck, Sparkles,
   FileDown, ExternalLink, Wallet, Receipt, Plus, Upload,
-  FileCheck2, RefreshCw, LogOut,
+  FileCheck2, RefreshCw, LogOut, Landmark, Smartphone, X,
 } from 'lucide-react';
 import { Container } from '@/components/ui/Container';
 import { Section } from '@/components/ui/Section';
@@ -29,6 +29,32 @@ const moneyFmt = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2, minimumFractionDigits: 0,
 });
 const money = (n: number | null | undefined) => moneyFmt.format(Number(n ?? 0));
+
+/* ─── Payment details type ───────────────────────────────────── */
+
+interface PaymentDetails {
+  bank_name: string;
+  bank_account_name: string;
+  bank_account_number: string;
+  airtel_money_number: string;
+  airtel_money_name: string;
+  mpamba_number: string;
+  mpamba_name: string;
+}
+
+const EMPTY_PAYMENT_DETAILS: PaymentDetails = {
+  bank_name: '',
+  bank_account_name: '',
+  bank_account_number: '',
+  airtel_money_number: '',
+  airtel_money_name: '',
+  mpamba_number: '',
+  mpamba_name: '',
+};
+
+function hasAnyDetails(d: PaymentDetails): boolean {
+  return !!(d.bank_account_number || d.airtel_money_number || d.mpamba_number);
+}
 
 /* ─── Date helper ────────────────────────────────────────────── */
 
@@ -396,6 +422,8 @@ function BookingCard({
 
   const [paymentStartDate, setPaymentStartDate] = useState<string>('');
   const [settingsOnlineEnabled, setSettingsOnlineEnabled] = useState<boolean | null>(null);
+  const [paymentDetails, setPaymentDetails] = useState<PaymentDetails>(EMPTY_PAYMENT_DETAILS);
+  const [showPaymentOptions, setShowPaymentOptions] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -415,9 +443,29 @@ function BookingCard({
         } else if (online === '0' || online === 'false' || online === false || online === 0) {
           setSettingsOnlineEnabled(false);
         }
+
+        setPaymentDetails({
+          bank_name:            String(data?.payment_bank_name ?? ''),
+          bank_account_name:    String(data?.payment_bank_account_name ?? ''),
+          bank_account_number:  String(data?.payment_bank_account_number ?? ''),
+          airtel_money_number:  String(data?.payment_airtel_money_number ?? ''),
+          airtel_money_name:    String(data?.payment_airtel_money_name ?? ''),
+          mpamba_number:        String(data?.payment_mpamba_number ?? ''),
+          mpamba_name:          String(data?.payment_mpamba_name ?? ''),
+        });
       } catch { /* ignore */ }
     })();
   }, []);
+
+  /* Escape closes the payment options modal */
+  useEffect(() => {
+    if (!showPaymentOptions) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowPaymentOptions(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showPaymentOptions]);
 
   const copy = async () => {
     try {
@@ -428,9 +476,6 @@ function BookingCard({
   };
 
   const meta      = statusMeta(booking);
-  /* ── KEY FIX: a booking can be `status: pending` while
-        `payment_status: paid` (webhook lands before status flips).
-        Treat `payment_status === 'paid'` as authoritative for UI. ── */
   const isPaid    = booking.status === 'paid' || booking.payment_status === 'paid';
   const isPending = booking.status === 'pending' && !isPaid;
   const isExpired = booking.status === 'expired' || booking.is_expired;
@@ -462,28 +507,18 @@ function BookingCard({
 
   const currency = booking.payment_currency ?? 'MWK';
   const hasReceipt = booking.payment_proof_uploaded === true;
+  const hasDetails = hasAnyDetails(paymentDetails);
 
   const showPayNow =
-    isPending &&
-    !isExpired &&
-    !isCheckedOut &&
-    onlineEnabled &&
-    !hasReceipt;
+    isPending && !isExpired && !isCheckedOut && onlineEnabled && !hasReceipt;
 
   const showPayMore =
-    isPaid &&
-    !isCheckedOut &&
-    onlineEnabled &&
-    !!receiptToken;
+    isPaid && !isCheckedOut && onlineEnabled && !!receiptToken;
 
   const showManualFlow =
-    !isCheckedOut && (
-      !onlineEnabled ||
-      (hasReceipt && !isPaid)
-    );
+    !isCheckedOut && (!onlineEnabled || (hasReceipt && !isPaid));
 
   const showExpired  = isPending && isExpired;
-  const showCheckOut = isCheckedOut;
 
   const roomLabel = booking.room
     ? `Room ${booking.room.room_number} · ${booking.room.room_type}`
@@ -512,22 +547,6 @@ function BookingCard({
           >
             Refresh
           </button>
-        </div>
-      )}
-
-      {showCheckOut && (
-        <div className="card p-4 border-slate-200 bg-slate-50/70 flex items-start gap-3">
-          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-slate-600 ring-1 ring-slate-200">
-            <LogOut className="h-4 w-4" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="text-[13px] font-bold text-slate-900">You've been checked out</div>
-            <p className="text-[12px] text-slate-600 mt-0.5">
-              {booking.checkout_date
-                ? <>Your stay ended on <strong className="text-slate-800">{fmtDate(booking.checkout_date)}</strong>. Thanks for staying with us!</>
-                : 'Your stay has ended. Thanks for staying with us!'}
-            </p>
-          </div>
         </div>
       )}
 
@@ -693,8 +712,7 @@ function BookingCard({
                     </strong>
                     <span className="block text-[11px] text-slate-500 mt-0.5 font-normal">
                       {coverage.full_months} of {coverage.semester_months} semester
-                      months covered · Full semester = {money(coverage.semester_amount)}{' '}
-                      {currency}
+                      months covered · Full semester = {money(coverage.semester_amount)} {currency}
                     </span>
                   </div>
                 ) : (
@@ -736,6 +754,7 @@ function BookingCard({
             token={receiptToken}
             isPaid={isPaid}
             currency={currency}
+            paymentDetails={paymentDetails}
             onRefresh={onRefresh}
           />
         )}
@@ -790,10 +809,22 @@ function BookingCard({
           </div>
         )}
 
+        {/* ── Footer actions ─────────────────────────────────── */}
         <div className="px-6 py-4 bg-slate-50/60 flex flex-wrap gap-2">
           <button onClick={onReset} className="btn-outline btn-sm flex-1 min-w-[140px]">
             <Search className="h-3.5 w-3.5" /> Look up another
           </button>
+
+          {hasDetails && (
+            <button
+              type="button"
+              onClick={() => setShowPaymentOptions(true)}
+              className="btn-outline btn-sm flex-1 min-w-[140px]"
+            >
+              <Landmark className="h-3.5 w-3.5" /> Payment options
+            </button>
+          )}
+
           <a
             href={WHATSAPP_LINK(`Hi, I'd like to discuss booking ${booking.booking_code}`)}
             target="_blank"
@@ -804,6 +835,158 @@ function BookingCard({
           </a>
         </div>
       </div>
+
+      {/* ── Payment options modal ───────────────────────────── */}
+      {showPaymentOptions && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowPaymentOptions(false);
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 p-4">
+              <div className="min-w-0">
+                <div className="text-[15px] font-bold text-slate-900">Payment options</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Send your payment to any of these accounts
+                </div>
+              </div>
+              <button
+                onClick={() => setShowPaymentOptions(false)}
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto p-5 space-y-3">
+              <PaymentDetailsBlock details={paymentDetails} />
+            </div>
+
+            <div className="border-t border-slate-100 p-3 bg-slate-50/60">
+              <button
+                type="button"
+                onClick={() => setShowPaymentOptions(false)}
+                className="btn-primary w-full !py-2.5 !text-[13px]"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════
+   PAYMENT DETAILS BLOCK
+   ══════════════════════════════════════════════════════════════ */
+
+function PaymentDetailsBlock({
+  details,
+  compact = false,
+}: {
+  details: PaymentDetails;
+  compact?: boolean;
+}) {
+  if (!hasAnyDetails(details)) return null;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <Wallet className="h-4 w-4 text-slate-500" />
+        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          Pay using any of these accounts
+        </div>
+      </div>
+
+      {details.bank_account_number && (
+        <div className="rounded-lg bg-white border border-slate-200 p-3 space-y-1 text-[12px]">
+          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1.5 flex items-center gap-1.5">
+            <Landmark className="h-3 w-3" /> Bank Transfer
+          </div>
+          {details.bank_name && <PayRow label="Bank" value={details.bank_name} />}
+          {details.bank_account_name && (
+            <PayRow label="Account Name" value={details.bank_account_name} />
+          )}
+          <PayRow label="Account Number" value={details.bank_account_number} copyable />
+        </div>
+      )}
+
+      {details.airtel_money_number && (
+        <div className="rounded-lg bg-white border border-slate-200 p-3 space-y-1 text-[12px]">
+          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1.5 flex items-center gap-1.5">
+            <Smartphone className="h-3 w-3" /> Airtel Money
+          </div>
+          {details.airtel_money_name && (
+            <PayRow label="Name" value={details.airtel_money_name} />
+          )}
+          <PayRow label="Number" value={details.airtel_money_number} copyable />
+        </div>
+      )}
+
+      {details.mpamba_number && (
+        <div className="rounded-lg bg-white border border-slate-200 p-3 space-y-1 text-[12px]">
+          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1.5 flex items-center gap-1.5">
+            <Smartphone className="h-3 w-3" /> TNM Mpamba
+          </div>
+          {details.mpamba_name && (
+            <PayRow label="Name" value={details.mpamba_name} />
+          )}
+          <PayRow label="Number" value={details.mpamba_number} copyable />
+        </div>
+      )}
+
+      {!compact && (
+        <p className="text-[11px] text-slate-500 leading-relaxed">
+          Send the payment to any of the accounts above, then upload your
+          receipt below. An admin will verify and confirm your booking.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PayRow({
+  label,
+  value,
+  copyable,
+}: {
+  label: string;
+  value: string;
+  copyable?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* ignore */ }
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-slate-500">{label}</span>
+      <span className="flex items-center gap-1">
+        <span className="font-mono font-semibold text-slate-800">{value}</span>
+        {copyable && (
+          <button
+            type="button"
+            onClick={copy}
+            className="rounded p-0.5 hover:bg-slate-100"
+          >
+            {copied ? (
+              <Check className="h-3 w-3 text-emerald-600" />
+            ) : (
+              <Copy className="h-3 w-3 text-slate-400" />
+            )}
+          </button>
+        )}
+      </span>
     </div>
   );
 }
@@ -996,12 +1179,13 @@ function PayMoreBlock({
 /* ──────────────────────────────────────────────────────────── */
 
 function ManualReceiptBlock({
-  booking, token, isPaid, currency, onRefresh,
+  booking, token, isPaid, currency, paymentDetails, onRefresh,
 }: {
   booking: BookingStatus;
   token: string;
   isPaid: boolean;
   currency: string;
+  paymentDetails: PaymentDetails;
   onRefresh: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1057,19 +1241,21 @@ function ManualReceiptBlock({
 
   if (!isPaid && !booking.payment_proof_uploaded) {
     return (
-      <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-amber-50/60 to-white">
-        <div className="flex items-start gap-3 mb-4">
+      <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-amber-50/60 to-white space-y-4">
+        <div className="flex items-start gap-3">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
             <Upload className="h-5 w-5" />
           </div>
           <div className="flex-1">
             <div className="text-[15px] font-bold text-slate-900">Upload your payment receipt</div>
             <p className="text-[12px] text-slate-600 mt-0.5">
-              Bank transfer / mobile money. Upload a photo or PDF of the receipt —
-              an admin will confirm your booking.
+              Send your payment to one of the accounts below, then upload a
+              photo or PDF of the receipt — an admin will confirm your booking.
             </p>
           </div>
         </div>
+
+        <PaymentDetailsBlock details={paymentDetails} />
 
         <form onSubmit={uploadInitial} className="space-y-3">
           <div>
@@ -1182,22 +1368,24 @@ function ManualReceiptBlock({
   }
 
   return (
-    <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-amber-50/60 to-white">
-      <div className="flex items-start gap-3 mb-4">
+    <div className="px-6 py-5 border-t border-slate-100 bg-gradient-to-br from-amber-50/60 to-white space-y-4">
+      <div className="flex items-start gap-3">
         <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
           <Plus className="h-5 w-5" />
         </div>
         <div className="flex-1">
           <div className="text-[15px] font-bold text-slate-900">Add another payment</div>
           <p className="text-[12px] text-slate-600 mt-0.5">
-            Upload a receipt for an additional payment. An admin will verify
-            and update your balance.
+            Send the amount to one of the accounts below, then upload the receipt.
+            An admin will verify and update your balance.
           </p>
         </div>
       </div>
 
+      <PaymentDetailsBlock details={paymentDetails} />
+
       {pendingTopUps.length > 0 && (
-        <div className="mb-4 rounded-xl bg-white border border-amber-200 p-3">
+        <div className="rounded-xl bg-white border border-amber-200 p-3">
           <div className="text-[11px] font-bold text-amber-800 uppercase tracking-wider mb-2">
             Pending top-ups ({pendingTopUps.length})
           </div>
@@ -1325,7 +1513,6 @@ function statusMeta(booking: BookingStatus) {
     };
   }
 
-  /* ── KEY FIX: treat payment_status === 'paid' the same as status. ── */
   if (booking.status === 'paid' || booking.payment_status === 'paid') {
     return {
       label: 'Confirmed — payment received',

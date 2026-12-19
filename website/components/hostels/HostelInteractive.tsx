@@ -13,10 +13,24 @@ import type { HostelRoom } from '@/lib/types';
 interface Props {
   hostelSlug: string;
   hostelName: string;
+  /**
+   * Hostel gender as stored by the admin — accepts:
+   *   "male" | "boys" | "boys_only" | "Boys Only" | "m"
+   *   "female" | "girls" | "girls_only" | "Girls Only" | "f"
+   *   "mixed" | "both" | "any" | "coed" | "unisex"
+   * Forwarded to BookingModal so the confirmation checkbox
+   * says the right thing ("girls only" / "boys only" / etc.)
+   */
+  hostelGender?: string;
   rooms: HostelRoom[];
 }
 
-export function HostelInteractive({ hostelSlug, hostelName, rooms }: Props) {
+export function HostelInteractive({
+  hostelSlug,
+  hostelName,
+  hostelGender = '',
+  rooms,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [preselect, setPreselect] = useState<number | null>(null);
 
@@ -68,6 +82,7 @@ export function HostelInteractive({ hostelSlug, hostelName, rooms }: Props) {
         onClose={() => setOpen(false)}
         hostelSlug={hostelSlug}
         hostelName={hostelName}
+        hostelGender={hostelGender}
         rooms={availableRooms}
         preselectedRoomId={preselect}
       />

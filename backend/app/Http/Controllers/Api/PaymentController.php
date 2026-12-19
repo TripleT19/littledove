@@ -37,6 +37,15 @@ class PaymentController extends Controller
         if ($inquiry->payment_status !== 'pending' || $inquiry->isExpired()) {
             return response()->json(['error' => 'This booking is no longer available for payment.'], 422);
         }
+
+        /* ── Rules gate ─────────────────────────────────────────── */
+        $state = $inquiry->payment_payload ?? [];
+        if (empty($state['rules_accepted'])) {
+            return response()->json([
+                'error' => 'Please confirm the hostel rules and your gender match before paying.',
+            ], 422);
+        }
+
         if (!Settings::onlinePaymentsEnabled()) {
             return response()->json([
                 'error' => 'Online payments are currently disabled. Please upload a payment receipt on the booking page instead.',
@@ -134,6 +143,15 @@ class PaymentController extends Controller
         if ($inquiry->payment_status !== 'paid') {
             return response()->json(['error' => 'Complete the initial payment first.'], 422);
         }
+
+        /* ── Rules gate ─────────────────────────────────────────── */
+        $state = $inquiry->payment_payload ?? [];
+        if (empty($state['rules_accepted'])) {
+            return response()->json([
+                'error' => 'Please confirm the hostel rules and your gender match before paying.',
+            ], 422);
+        }
+
         if (!Settings::onlinePaymentsEnabled()) {
             return response()->json([
                 'error' => 'Online payments are currently disabled. Please upload a payment receipt on the booking page instead.',
@@ -199,7 +217,6 @@ class PaymentController extends Controller
             return response()->json(['error' => 'Payment gateway did not return a checkout URL.'], 500);
         }
 
-        $state = $inquiry->payment_payload ?? [];
         $state['top_up_refs'] = array_values(array_unique(array_merge(
             $state['top_up_refs'] ?? [],
             [$txRef],
@@ -403,9 +420,6 @@ class PaymentController extends Controller
         return $pdf->download('receipt-' . ($data['receipt_number'] ?? $data['booking_code']) . '.pdf');
     }
 
-    /* ══════════════════════════════════════════════════════════════════
-       MARK AS PAID — the CORE (FIXED: single ledger write per payment)
-       ══════════════════════════════════════════════════════════════════ */
     private function markAsPaid(Inquiry $inquiry, float $amount, array $payload = [], string $txRef = ''): void
     {
         if ($amount <= 0) return;
@@ -473,15 +487,8 @@ class PaymentController extends Controller
                 $fresh->update($updates);
                 $fresh->refresh()->load(['hostel', 'room', 'hostelOccupancy']);
 
-                /* ── THE FIX ─────────────────────────────────────────
-                   Initial payment: tryAllocateOccupancy creates the
-                   occupancy AND records the ledger.
-
-                   Top-up: occupancy already exists; we extend the
-                   ledger ourselves with the top-up amount.
-
-                   Never both — that was the bug causing 2× entries.
-                ──────────────────────────────────────────────────── */
+                /* Initial payment: allocation records the ledger.
+                   Top-up: we record the ledger ourselves. Never both. */
                 if (!$isTopUp) {
                     $this->tryAllocateOccupancy($fresh);
                     $fresh->refresh()->load(['hostel', 'room', 'hostelOccupancy']);
@@ -623,11 +630,8 @@ class PaymentController extends Controller
     private function monthsForSemesterStart(?string $start): int
     {
         if (!$start) return 4;
-        try {
-            $m = (int) Carbon::parse($start)->format('n');
-        } catch (\Throwable) {
-            return 4;
-        }
+        try { $m = (int) Carbon::parse($start)->format('n'); }
+        catch (\Throwable) { return 4; }
         return ($m === 5 || $m === 6) ? 3 : 4;
     }
 
@@ -752,8 +756,6 @@ class PaymentController extends Controller
                     'notes'                    => "Booked online · {$inquiry->booking_code}",
                 ]);
 
-                /* Records the initial payment ONCE. markAsPaid skips
-                   its own recordPayments call for initial payments. */
                 $this->recordPaymentsAcrossMonths(
                     $occupancy,
                     (float) $inquiry->payment_amount,

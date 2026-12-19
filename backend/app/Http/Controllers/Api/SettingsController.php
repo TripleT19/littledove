@@ -49,14 +49,17 @@ class SettingsController extends Controller
             'admin_notification_email'  => 'sometimes|nullable|email|max:150',
             'hostel_payment_start_date' => 'sometimes|nullable|date',
 
-            /* ── Payment account numbers ─────────────────────────── */
+            /* ── Payment account numbers + icons ─────────────────── */
             'payment_bank_name'            => 'sometimes|nullable|string|max:150',
             'payment_bank_account_name'    => 'sometimes|nullable|string|max:150',
             'payment_bank_account_number'  => 'sometimes|nullable|string|max:60',
+            'payment_bank_icon'            => 'sometimes|nullable|string|max:500',
             'payment_airtel_money_number'  => 'sometimes|nullable|string|max:30',
             'payment_airtel_money_name'    => 'sometimes|nullable|string|max:150',
+            'payment_airtel_money_icon'    => 'sometimes|nullable|string|max:500',
             'payment_mpamba_number'        => 'sometimes|nullable|string|max:30',
             'payment_mpamba_name'          => 'sometimes|nullable|string|max:150',
+            'payment_mpamba_icon'          => 'sometimes|nullable|string|max:500',
 
             /* ── Rules (JSON string) ─────────────────────────────── */
             'hostel_rules' => ['sometimes', 'nullable', function ($attr, $value, $fail) {

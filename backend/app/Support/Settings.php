@@ -21,10 +21,13 @@ class Settings
         'payment_bank_name'            => '',
         'payment_bank_account_name'    => '',
         'payment_bank_account_number'  => '',
+        'payment_bank_icon'            => '',   // NEW — image URL
         'payment_airtel_money_number'  => '',
         'payment_airtel_money_name'    => '',
+        'payment_airtel_money_icon'    => '',   // NEW — image URL
         'payment_mpamba_number'        => '',
         'payment_mpamba_name'          => '',
+        'payment_mpamba_icon'          => '',   // NEW — image URL
 
         /* ── Hostel rules (JSON array of {id,title,body}) ────── */
         'hostel_rules'                 => '[]',
@@ -41,10 +44,13 @@ class Settings
         'payment_bank_name',
         'payment_bank_account_name',
         'payment_bank_account_number',
+        'payment_bank_icon',
         'payment_airtel_money_number',
         'payment_airtel_money_name',
+        'payment_airtel_money_icon',
         'payment_mpamba_number',
         'payment_mpamba_name',
+        'payment_mpamba_icon',
         'hostel_rules',
     ];
 

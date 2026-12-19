@@ -13,23 +13,24 @@ use Illuminate\Support\Str;
 
 class PublicPaymentProofController extends Controller
 {
-    /**
-     * POST /api/public/hostel-bookings/{token}/payment-proof
-     *
-     * Behaviour is driven by the CURRENT settings:
-     *   • online_payments_enabled = 1  →  reject (use Pay Now instead)
-     *   • online_payments_enabled = 0  →  accept (initial / replace / top-up)
-     */
     public function upload(Request $request, string $token)
     {
         $booking = Inquiry::where('access_token', $token)
             ->where('type', 'hostel')
             ->firstOrFail();
 
-        /* ── CHANGE: settings-based gate instead of stored payment_method ── */
+        /* ── Online gate: reject if online is enabled ──────────── */
         if (Settings::onlinePaymentsEnabled()) {
             return response()->json([
                 'error' => 'Online payments are currently active. Use the "Pay Now" button on the booking page instead of uploading a receipt.',
+            ], 422);
+        }
+
+        /* ── Rules gate ─────────────────────────────────────────── */
+        $state = $booking->payment_payload ?? [];
+        if (empty($state['rules_accepted'])) {
+            return response()->json([
+                'error' => 'Please confirm the hostel rules and your gender match before uploading a receipt.',
             ], 422);
         }
 
@@ -58,19 +59,16 @@ class PublicPaymentProofController extends Controller
 
         $isTopUp = $booking->payment_status === 'paid';
 
-        /* ── Validate ─────────────────────────────────────────── */
         $rules = [
             'file' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf,webp', 'max:5120'],
             'note' => ['nullable', 'string', 'max:1000'],
         ];
-
         if ($isTopUp) {
             $rules['amount'] = ['required', 'numeric', 'min:1000'];
         }
 
         $data = $request->validate($rules);
 
-        /* ── Store the file ───────────────────────────────────── */
         $file      = $data['file'];
         $extension = strtolower($file->getClientOriginalExtension() ?: 'bin');
         $prefix    = $isTopUp ? 'topup' : 'booking';
@@ -90,10 +88,6 @@ class PublicPaymentProofController extends Controller
                 'error' => 'The uploaded file is not a valid image or PDF. Please try again.',
             ], 422);
         }
-
-        /* ══════════════════════════════════════════════════════
-           BRANCH — top-up vs initial/replacement
-           ══════════════════════════════════════════════════════ */
 
         if ($isTopUp) {
             $requestId = 'tup_' . Str::lower(Str::random(10));
@@ -167,6 +161,8 @@ class PublicPaymentProofController extends Controller
         fclose($handle);
 
         if (!is_string($sample) || $sample === '') return false;
+
+        $sample = ltrim($sample, " \t\n\r\f");
 
         if (str_starts_with($sample, "\xFF\xD8\xFF"))                                    return true;
         if (str_starts_with($sample, "\x89PNG\r\n\x1A\n"))                               return true;
